@@ -1,3 +1,5 @@
+import pytest
+
 from kon import config as kon_config
 from kon.llm import resolve_provider_api_type
 from kon.llm.models import ApiType
@@ -120,3 +122,54 @@ def test_openrouter_honors_explicit_base_url(monkeypatch):
     _, url = rt._model_api_and_base_url("openrouter/free", "openrouter")
 
     assert url == "https://openrouter-proxy.example.com/v1"
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected_url"),
+    [
+        ("openai", "https://api.openai.com/v1"),
+        ("deepseek", "https://api.deepseek.com"),
+        ("zhipu", "https://api.z.ai/api/coding/paas/v4"),
+        ("openrouter", "https://openrouter.ai/api/v1"),
+    ],
+)
+def test_unlisted_model_uses_provider_default(monkeypatch, provider, expected_url):
+    monkeypatch.delenv("KON_BASE_URL", raising=False)
+    rt = _runtime(monkeypatch, default_provider=provider, default_base_url="")
+
+    api_type, url = rt._model_api_and_base_url("unlisted-model", provider)
+
+    assert api_type == ApiType.OPENAI_COMPLETIONS
+    assert url == expected_url
+
+
+def test_openai_uses_own_url_for_deepseek_model_id(monkeypatch):
+    monkeypatch.delenv("KON_BASE_URL", raising=False)
+    rt = _runtime(monkeypatch, default_provider="openai", default_base_url="")
+
+    api_type, url = rt._model_api_and_base_url("deepseek-flash", "openai")
+
+    assert api_type == ApiType.OPENAI_COMPLETIONS
+    assert url == "https://api.openai.com/v1"
+
+
+def test_unlisted_model_base_url_override_order(monkeypatch):
+    env_url = "https://env.example.com/v1"
+    config_url = "https://config.example.com/v1"
+    cli_url = "https://cli.example.com/v1"
+    monkeypatch.setenv("KON_BASE_URL", env_url)
+
+    rt = _runtime(monkeypatch, default_base_url="")
+    assert rt._model_api_and_base_url("unlisted-model", "deepseek")[1] == env_url
+
+    rt = _runtime(monkeypatch, default_base_url=config_url)
+    assert rt._model_api_and_base_url("unlisted-model", "deepseek")[1] == config_url
+
+    rt = _runtime(monkeypatch, default_base_url=config_url, base_url=cli_url)
+    assert rt._model_api_and_base_url("unlisted-model", "deepseek")[1] == cli_url
+
+
+def test_completions_without_provider_defaults_to_zhipu(monkeypatch):
+    monkeypatch.delenv("KON_BASE_URL", raising=False)
+    url = default_base_url_for_api(ApiType.OPENAI_COMPLETIONS)
+    assert url == "https://api.z.ai/api/coding/paas/v4"
