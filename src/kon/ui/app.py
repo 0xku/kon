@@ -82,6 +82,8 @@ class Kon(
         Binding("ctrl+o", "toggle_tool_output", "Toggle tool output", priority=True),
         Binding("ctrl+l", "open_response_url", "Open response URL", priority=True),
         Binding("ctrl+shift+t", "toggle_thinking", "Toggle thinking", priority=True),
+        Binding("ctrl+shift+T", "toggle_thinking", "Toggle thinking", show=False, priority=True),
+        Binding("ctrl+T", "toggle_thinking", "Toggle thinking", show=False, priority=True),
         Binding("shift+tab", "cycle_permission_mode", "Cycle permission mode", priority=True),
     ]
 

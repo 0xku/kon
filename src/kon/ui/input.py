@@ -39,10 +39,18 @@ if TYPE_CHECKING:
     pass
 
 
-# Support both legacy ESC+CR and modern CSI-u sequences for modified Enter keys.
+# Support legacy ESC+CR, Kitty CSI-u, and xterm modifyOtherKeys sequences for modified keys.
 ANSI_SEQUENCES_KEYS["\x1b\r"] = (SimpleNamespace(value="shift+enter"),)  # type: ignore[assignment]
 ANSI_SEQUENCES_KEYS["\x1b[13;3u"] = (SimpleNamespace(value="alt+enter"),)  # type: ignore[assignment]
+ANSI_SEQUENCES_KEYS["\x1b[27;3;13~"] = (SimpleNamespace(value="alt+enter"),)  # type: ignore[assignment]
 ANSI_SEQUENCES_KEYS["\x1b[13;2u"] = (SimpleNamespace(value="shift+enter"),)  # type: ignore[assignment]
+ANSI_SEQUENCES_KEYS["\x1b[27;2;13~"] = (SimpleNamespace(value="shift+enter"),)  # type: ignore[assignment]
+ANSI_SEQUENCES_KEYS["\x1b[13;5u"] = (SimpleNamespace(value="ctrl+enter"),)  # type: ignore[assignment]
+ANSI_SEQUENCES_KEYS["\x1b[27;5;13~"] = (SimpleNamespace(value="ctrl+enter"),)  # type: ignore[assignment]
+ANSI_SEQUENCES_KEYS["\x1b[84;6u"] = (SimpleNamespace(value="ctrl+shift+t"),)  # type: ignore[assignment]
+ANSI_SEQUENCES_KEYS["\x1b[116;6u"] = (SimpleNamespace(value="ctrl+shift+t"),)  # type: ignore[assignment]
+ANSI_SEQUENCES_KEYS["\x1b[27;6;84~"] = (SimpleNamespace(value="ctrl+shift+t"),)  # type: ignore[assignment]
+ANSI_SEQUENCES_KEYS["\x1b[27;6;116~"] = (SimpleNamespace(value="ctrl+shift+t"),)  # type: ignore[assignment]
 
 _PASTE_LINE_THRESHOLD = 5
 _PASTE_CHAR_THRESHOLD = 500
@@ -116,6 +124,11 @@ class Kon(TextArea):
         self._slash_command_names = frozenset(names)
 
     async def _on_key(self, event: events.Key) -> None:
+        if event.key in ("shift+\r", "ctrl+\r"):
+            event.prevent_default()
+            event.stop()
+            self.insert("\n")
+            return
         future = getattr(self.app, "_approval_future", None)
         approval_keys = ("y", "Y", "n", "N")
         if not self.text:
@@ -194,7 +207,7 @@ class InputBox(Vertical):
     BINDINGS: ClassVar[list] = [
         Binding("ctrl+v", "paste_clipboard", "Paste", priority=True),
         Binding("enter", "submit", "Send", priority=True),
-        Binding("ctrl+j,shift+enter", "newline", "New line", priority=True),
+        Binding("ctrl+j,shift+enter,ctrl+enter", "newline", "New line", priority=True),
         Binding("alt+enter", "steer_submit", "Steer", priority=True),
         Binding("escape", "cancel", "Cancel", priority=False),  # Lower priority so Shift+Enter win
         Binding("up", "cursor_up", "Up", priority=True),
