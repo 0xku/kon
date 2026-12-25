@@ -158,3 +158,31 @@ def test_legacy_esc_cr_remains_shift_enter_mapping() -> None:
 
 def test_alt_enter_uses_csi_u_mapping() -> None:
     assert _sequence_value("\x1b[13;3u") == "alt+enter"
+    assert _sequence_value("\x1b[27;3;13~") == "alt+enter"
+
+
+def test_modify_other_keys_and_ctrl_enter_mappings() -> None:
+    assert _sequence_value("\x1b[13;2u") == "shift+enter"
+    assert _sequence_value("\x1b[27;2;13~") == "shift+enter"
+    assert _sequence_value("\x1b[13;5u") == "ctrl+enter"
+    assert _sequence_value("\x1b[27;5;13~") == "ctrl+enter"
+    assert _sequence_value("\x1b[84;6u") == "ctrl+shift+t"
+    assert _sequence_value("\x1b[27;6;84~") == "ctrl+shift+t"
+
+
+def test_modify_other_keys_shift_and_ctrl_enter_insert_newline() -> None:
+    import asyncio
+
+    from textual import events
+
+    from kon.ui.input import Kon as KonTextArea
+
+    textarea = KonTextArea(lambda text: text)
+    textarea.load_text("hello")
+    textarea.move_cursor((0, 5))
+
+    asyncio.run(textarea._on_key(events.Key("shift+\r", "\r")))
+    assert textarea.text == "hello\n"
+
+    asyncio.run(textarea._on_key(events.Key("ctrl+\r", "\r")))
+    assert textarea.text == "hello\n\n"
