@@ -300,6 +300,7 @@ class _TurnRunner:
         self._think_buffer: list[str] = []
         self._think_signature: str | None = None
         self._text_buffer: list[str] = []
+        self._text_phase: str | None = None
 
         # Collect tool calls during streaming, execute after stream completes
         self._pending_tool_calls: list[dict] = []
@@ -333,7 +334,11 @@ class _TurnRunner:
             yield InterruptedEvent(message="Interrupted by user")
 
         assistant_message = AssistantMessage(
-            content=self._content, usage=self._stream.usage, stop_reason=self._stop_reason
+            content=self._content,
+            usage=self._stream.usage,
+            stop_reason=self._stop_reason,
+            provider=self._provider.config.provider or self._provider.name,
+            model=self._provider.config.model,
         )
         yield TurnEndEvent(
             turn=self._turn,
@@ -493,8 +498,8 @@ class _TurnRunner:
         match chunk:
             case ThinkPart(think=t, signature=sig):
                 return self._on_think_part(t, sig)
-            case TextPart(text=t):
-                return self._on_text_part(t)
+            case TextPart(text=t, phase=phase):
+                return self._on_text_part(t, phase)
             case ToolCallStart(id=id, name=name, index=index, arguments=initial_arguments):
                 return self._on_tool_call_start(id, name, index, initial_arguments)
             case ToolCallDelta(index=index, arguments_delta=delta, replace=replace):
@@ -508,17 +513,24 @@ class _TurnRunner:
         return []
 
     def _on_think_part(self, think: str, signature: str | None) -> list[StreamEvent]:
-        # Anthropic can emit signature-only ThinkParts (redacted/
-        # encrypted reasoning with no plain-text). Capture the
-        # signature but don't open a thinking UI block, otherwise
-        # the renderer shows an empty bordered stub. Also trim any
-        # leading whitespace from the first visible thinking delta;
+        # A signature-only part closes a thinking block. Models can also emit
+        # one with no visible thinking; keep it for replay but don't open a
+        # thinking UI block, otherwise the renderer shows an empty stub.
+        if not think and signature:
+            is_open = self._current_state == StreamState.THINK
+            if is_open:
+                self._think_signature = signature
+            closed = self._finalize_current_state()
+            self._current_state = None
+            if not is_open:
+                self._content.append(ThinkingContent(thinking="", signature=signature))
+            return closed
+
+        # Trim leading whitespace from the first visible thinking delta;
         # Anthropic may emit an initial empty/space delta.
         if self._current_state != StreamState.THINK:
             think = think.lstrip()
             if not think:
-                if signature:
-                    self._think_signature = signature
                 return []
 
         events: list[StreamEvent] = []
@@ -536,7 +548,16 @@ class _TurnRunner:
         events.append(ThinkingDeltaEvent(delta=think))
         return events
 
-    def _on_text_part(self, text: str) -> list[StreamEvent]:
+    def _on_text_part(self, text: str, phase: str | None = None) -> list[StreamEvent]:
+        # A phase-only part closes a message, so the next one gets its own block.
+        if not text and phase:
+            if self._current_state != StreamState.TEXT:
+                return []
+            self._text_phase = phase
+            closed = self._finalize_current_state()
+            self._current_state = None
+            return closed
+
         # Skip whitespace-only text that would start a new (empty)
         # content block — prevents phantom gaps between thinking
         # and tool-call blocks.
@@ -631,9 +652,10 @@ class _TurnRunner:
         elif self._current_state == StreamState.TEXT:
             full_text = "".join(self._text_buffer)
             if include_empty or full_text:
-                self._content.append(TextContent(text=full_text))
+                self._content.append(TextContent(text=full_text, phase=self._text_phase))
                 events.append(TextEndEvent(text=full_text))
             self._text_buffer = []
+            self._text_phase = None
         elif self._current_state == StreamState.TOOL_CALL and self._active_tool_calls:
             self._pending_tool_calls.extend(self._active_tool_calls.values())
             self._active_tool_calls.clear()

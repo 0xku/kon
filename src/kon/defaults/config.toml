@@ -3,7 +3,7 @@ config_version = 6
 
 [llm]
 default_provider = "openai-codex" # "zhipu", "xai", "github-copilot", "openai-codex"
-default_model = "gpt-5.6-sol"
+default_model = "gpt-6.2-sol"
 # Optional API base URL override for the selected provider or local/self-hosted endpoint.
 # Leave empty to use the provider's default URL.
 default_base_url = ""
@@ -100,4 +100,4 @@ volume = 0.5
 # Example: xAI Grok provider
 # Sign in with SuperGrok or X Premium via /login, then set in [llm]:
 # default_provider = "xai"
-# default_model = "grok-4.6"
+# default_model = "grok-4.7"

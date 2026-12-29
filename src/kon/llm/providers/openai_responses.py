@@ -35,6 +35,7 @@ from ..base import (
     make_http_client,
 )
 from .openai_compat import supports_developer_role
+from .replay import drop_foreign_thinking, is_from_other_model, portable_tool_call_id
 from .sanitize import sanitize_surrogates
 
 COPILOT_HEADERS = {
@@ -47,7 +48,7 @@ COPILOT_HEADERS = {
 
 class OpenAIResponsesProvider(BaseProvider):
     name = "openai-responses"
-    thinking_levels: list[str] = DEFAULT_THINKING_LEVELS
+    default_thinking_levels: list[str] = DEFAULT_THINKING_LEVELS
 
     def __init__(self, config: ProviderConfig, headers: dict[str, str] | None = None):
         super().__init__(config)
@@ -170,6 +171,10 @@ class OpenAIResponsesProvider(BaseProvider):
                         yield ThinkPart(
                             think="", signature=json.dumps(item.model_dump(exclude_none=True))
                         )
+                    elif item.type == "message":
+                        phase = getattr(item, "phase", None)
+                        if isinstance(phase, str):
+                            yield TextPart(text="", phase=phase)
                     elif item.type == "function_call":
                         item_id = item.id or ""
                         call_id = f"{item.call_id}|{item_id}"
@@ -319,7 +324,7 @@ class OpenAIResponsesProvider(BaseProvider):
 
         pending_images: list[ImageContent] = []
 
-        for msg in messages:
+        for msg in drop_foreign_thinking(messages, self):
             if isinstance(msg, UserMessage):
                 if pending_images:
                     result.append(self._create_image_user_message(pending_images))
@@ -362,33 +367,38 @@ class OpenAIResponsesProvider(BaseProvider):
                         if block.signature:
                             try:
                                 reasoning_item = json.loads(block.signature)
-                                result.append(reasoning_item)
                             except json.JSONDecodeError:
-                                pass
+                                continue
+                            if isinstance(reasoning_item, dict):
+                                result.append(reasoning_item)
                     elif isinstance(block, TextContent):
                         content = [{"type": "output_text", "text": block.text, "annotations": []}]
-                        result.append(
-                            {
-                                "type": "message",
-                                "role": "assistant",
-                                "content": content,
-                                "status": "completed",
-                            }
-                        )
+                        message = {
+                            "type": "message",
+                            "role": "assistant",
+                            "content": content,
+                            "status": "completed",
+                        }
+                        if block.phase and not is_from_other_model(msg, self):
+                            message["phase"] = block.phase
+                        result.append(message)
                     elif isinstance(block, ToolCall):
                         if "|" in block.id:
                             call_id, item_id = block.id.split("|")
                         else:
                             call_id, item_id = block.id, None
-                        result.append(
-                            {
-                                "type": "function_call",
-                                "id": item_id,
-                                "call_id": call_id,
-                                "name": block.name,
-                                "arguments": json.dumps(block.arguments),
-                            }
-                        )
+                        function_call = {
+                            "type": "function_call",
+                            "id": item_id,
+                            "call_id": portable_tool_call_id(call_id),
+                            "name": block.name,
+                            "arguments": json.dumps(block.arguments),
+                        }
+                        # Item IDs are optional, tied to the reasoning they were
+                        # created with, and must have the API's own prefix.
+                        if not (item_id or "").startswith("fc_") or is_from_other_model(msg, self):
+                            del function_call["id"]
+                        result.append(function_call)
 
             elif isinstance(msg, ToolResultMessage):
                 text_parts = [item.text for item in msg.content if isinstance(item, TextContent)]
@@ -400,7 +410,11 @@ class OpenAIResponsesProvider(BaseProvider):
                     call_id = msg.tool_call_id
                 text_result = "\n".join(text_parts) if text_parts else "(see attached)"
                 result.append(
-                    {"type": "function_call_output", "call_id": call_id, "output": text_result}
+                    {
+                        "type": "function_call_output",
+                        "call_id": portable_tool_call_id(call_id),
+                        "output": text_result,
+                    }
                 )
 
                 if has_images:

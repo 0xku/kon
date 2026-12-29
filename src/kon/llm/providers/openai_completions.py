@@ -42,7 +42,10 @@ from ..base import (
     resolve_api_key,
 )
 from .openai_compat import supports_developer_role
+from .replay import drop_foreign_thinking, portable_tool_call_id
 from .sanitize import sanitize_surrogates
+
+_REASONING_FIELDS = ("reasoning_content", "reasoning", "reasoning_text")
 
 # Reasoning effort maps for providers with restricted effort vocabularies.
 _EFFORT_MAP_LOW_HIGH_MAX: dict[str, str] = {
@@ -51,6 +54,7 @@ _EFFORT_MAP_LOW_HIGH_MAX: dict[str, str] = {
     "medium": "high",
     "high": "high",
     "xhigh": "max",
+    "max": "max",
 }
 _EFFORT_MAP_HIGH_MAX: dict[str, str] = {
     "minimal": "high",
@@ -58,6 +62,7 @@ _EFFORT_MAP_HIGH_MAX: dict[str, str] = {
     "medium": "high",
     "high": "high",
     "xhigh": "max",
+    "max": "max",
 }
 _EFFORT_MAP_DEEPSEEK: dict[str, str] = {
     "minimal": "low",
@@ -70,6 +75,12 @@ _EFFORT_MAP_DEEPSEEK: dict[str, str] = {
 }
 
 
+def _chat_tool_call_id(tool_call_id: str) -> str:
+    # Only Responses API IDs ("call_id|item_id") need converting; servers' own
+    # IDs are echoed back untouched. OpenAI limits these to 40 characters.
+    return portable_tool_call_id(tool_call_id, 40) if "|" in tool_call_id else tool_call_id
+
+
 @dataclass
 class OpenAICompletionsCompat:
     supports_store: bool = True
@@ -77,6 +88,8 @@ class OpenAICompletionsCompat:
     supports_reasoning_effort: bool = True
     max_tokens_field: Literal["max_tokens", "max_completion_tokens"] = "max_completion_tokens"
     thinking_format: Literal["openai", "zai", "deepseek", "qwen", "llama_gemma"] = "openai"
+    # DeepSeek expects reasoning_content on every replayed assistant message.
+    requires_reasoning_content: bool = False
     # Per-model reasoning effort map. When set, the provider maps Kon's thinking
     # levels to the model's effort vocabulary (e.g. "xhigh" -> "max").
     reasoning_effort_map: dict[str, str] = field(default_factory=dict)
@@ -95,7 +108,7 @@ def _detect_compat(provider: str, base_url: str, model: str = "") -> OpenAICompl
 
     if is_zai:
         reasoning_effort_map: dict[str, str] = {}
-        if "glm-5.3" in normalized_model:
+        if "glm-5.3" in normalized_model or "glm-5.4" in normalized_model:
             reasoning_effort_map = dict(_EFFORT_MAP_LOW_HIGH_MAX)
         elif "glm-5.2" in normalized_model:
             reasoning_effort_map = dict(_EFFORT_MAP_HIGH_MAX)
@@ -104,6 +117,8 @@ def _detect_compat(provider: str, base_url: str, model: str = "") -> OpenAICompl
             supports_store=False,
             supports_developer_role=False,
             supports_reasoning_effort=False,
+            # Z.AI silently ignores max_completion_tokens.
+            max_tokens_field="max_tokens",
             thinking_format="zai",
             reasoning_effort_map=reasoning_effort_map,
         )
@@ -113,6 +128,8 @@ def _detect_compat(provider: str, base_url: str, model: str = "") -> OpenAICompl
             supports_store=False,
             supports_developer_role=False,
             supports_reasoning_effort=False,
+            max_tokens_field="max_tokens",
+            requires_reasoning_content=True,
             thinking_format="deepseek",
             reasoning_effort_map=dict(_EFFORT_MAP_DEEPSEEK),
         )
@@ -131,7 +148,7 @@ def _detect_compat(provider: str, base_url: str, model: str = "") -> OpenAICompl
 
 class OpenAICompletionsProvider(BaseProvider):
     name = "openai"
-    thinking_levels: list[str] = ["none", "minimal", "low", "medium", "high", "xhigh"]  # noqa: RUF012
+    default_thinking_levels: list[str] = ["none", "minimal", "low", "medium", "high", "xhigh"]  # noqa: RUF012
     # Whether to send reasoning_effort param. Some providers (e.g. Copilot)
     # enable thinking server-side and don't accept this parameter.
     supports_reasoning_effort: bool = True
@@ -162,8 +179,12 @@ class OpenAICompletionsProvider(BaseProvider):
             timeout=kon_config.llm.request_timeout_seconds,
             http_client=make_http_client(),
         )
-        self._compat = _detect_compat(
-            config.provider or "", config.base_url or "", config.model or ""
+
+    @property
+    def _compat(self) -> OpenAICompletionsCompat:
+        # Computed on access because the runtime can change config.model in place.
+        return _detect_compat(
+            self.config.provider or "", self.config.base_url or "", self.config.model or ""
         )
 
     @staticmethod
@@ -223,7 +244,7 @@ class OpenAICompletionsProvider(BaseProvider):
         extra_body: dict[str, Any] = {}
         if compat.thinking_format == "zai":
             if thinking_level and thinking_level != "none":
-                extra_body["thinking"] = {"type": "enabled"}
+                extra_body["thinking"] = {"type": "enabled", "clear_thinking": False}
                 if compat.reasoning_effort_map:
                     mapped_effort = compat.reasoning_effort_map.get(thinking_level)
                     if mapped_effort:
@@ -294,7 +315,7 @@ class OpenAICompletionsProvider(BaseProvider):
                 # Handle thinking/reasoning content (extended OpenAI format)
                 # Providers use "reasoning_content", "reasoning", or "reasoning_text"
                 # Store which field was used as signature so we can send it back correctly
-                for field_name in ("reasoning_content", "reasoning", "reasoning_text"):
+                for field_name in _REASONING_FIELDS:
                     reasoning = getattr(delta, field_name, None)
                     if reasoning:
                         yield ThinkPart(think=reasoning, signature=field_name)
@@ -349,7 +370,7 @@ class OpenAICompletionsProvider(BaseProvider):
 
         pending_images: list[ImageContent] = []
 
-        for msg in messages:
+        for msg in drop_foreign_thinking(messages, self):
             if isinstance(msg, UserMessage):
                 if pending_images:
                     result.append(self._create_image_user_message(pending_images))
@@ -359,7 +380,10 @@ class OpenAICompletionsProvider(BaseProvider):
                 if pending_images:
                     result.append(self._create_image_user_message(pending_images))
                     pending_images = []
-                result.append(self._convert_assistant_message(msg))
+                assistant_message = self._convert_assistant_message(msg)
+                if compat and compat.requires_reasoning_content:
+                    cast(dict[str, Any], assistant_message).setdefault("reasoning_content", "")
+                result.append(assistant_message)
             elif isinstance(msg, ToolResultMessage):
                 result.append(self._convert_tool_result(msg))
                 for item in msg.content:
@@ -416,15 +440,16 @@ class OpenAICompletionsProvider(BaseProvider):
                 if item.text.strip():
                     content_parts.append(sanitize_surrogates(item.text))
             elif isinstance(item, ThinkingContent):
-                if item.thinking.strip():
-                    field = item.signature or "reasoning_content"
+                # Older sessions may hold another API's signature here.
+                field = item.signature or "reasoning_content"
+                if item.thinking.strip() and field in _REASONING_FIELDS:
                     if field not in thinking_by_field:
                         thinking_by_field[field] = []
                     thinking_by_field[field].append(item.thinking)
             elif isinstance(item, ToolCall):
                 tool_calls.append(
                     {
-                        "id": item.id,
+                        "id": _chat_tool_call_id(item.id),
                         "type": "function",
                         "function": {"name": item.name, "arguments": json.dumps(item.arguments)},
                     }
@@ -467,7 +492,11 @@ class OpenAICompletionsProvider(BaseProvider):
 
         return cast(
             ChatCompletionMessageParam,
-            {"role": "tool", "tool_call_id": msg.tool_call_id, "content": content},
+            {
+                "role": "tool",
+                "tool_call_id": _chat_tool_call_id(msg.tool_call_id),
+                "content": content,
+            },
         )
 
     def _convert_tools(self, tools: list[ToolDefinition]) -> list[ChatCompletionToolParam]:

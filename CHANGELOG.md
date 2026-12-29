@@ -8,6 +8,17 @@ All notable changes to this project will be documented in this file.
 
 - Added `--context-window` to override the model's context window for a run - @sukhbinder.
 - Added `[tools] enabled` to choose which built-in tools are exposed to the agent, e.g. a bash-only setup - @borko1945.
+- Added GLM-5.4, Grok 4.7, GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna, Claude Opus 5.6, Claude Sonnet 5.6, and Claude Haiku 5.5 model definitions.
+
+### Changed
+
+- Changed the default model to `gpt-6.2-sol`. Existing configs keep their own `default_model`.
+- Thinking levels now follow the selected model, and switching models moves to the closest supported level.
+- OpenAI Codex requests now use the standard Responses format instead of Responses Lite.
+
+### Removed
+
+- Removed the GLM-5.3, Grok 4.6, GPT-5.5, GPT-5.6, and Claude 4.x model definitions, along with older GitHub Copilot models.
 
 ### Fixed
 
@@ -15,6 +26,11 @@ All notable changes to this project will be documented in this file.
 - Fixed new and resumed sessions switching provider and API key when a model ID also exists in another provider's catalog.
 - Fixed `/resume` reusing the current provider's client for a session saved with a different provider or base URL.
 - Fixed endless compaction with small context windows.
+- Fixed Claude 5.x requests being rejected because of old thinking settings.
+- Fixed switching models mid-session replaying another model's reasoning and incompatible tool call IDs.
+- Fixed signed Claude thinking blocks without visible text being replayed incorrectly.
+- Fixed ZhiPu ignoring the output token limit.
+- Fixed Codex discarding encrypted reasoning, and OpenAI models losing the commentary/final-answer label on replayed messages.
 - Fixed disabled tools still being executed when the model called them by name - @borko1945.
 
 ## 0.4.3 - 2026-09-21

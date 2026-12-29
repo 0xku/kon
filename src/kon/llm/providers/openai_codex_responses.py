@@ -28,17 +28,13 @@ from ...core.types import (
     Usage,
 )
 from ..base import DEFAULT_THINKING_LEVELS, BaseProvider, LLMStream
-from ..models import get_model
 from ..oauth.openai import get_valid_openai_credentials
+from .sanitize import sanitize_surrogates
 
 _MAX_RETRIES = 3
 _BASE_DELAY_MS = 1000
 _CONNECT_TIMEOUT_SECONDS = 30
 _OPENAI_BETA_RESPONSES_WEBSOCKETS = "responses_websockets=2026-02-06"
-_RESPONSES_LITE_HEADER = "x-openai-internal-codex-responses-lite"
-_RESPONSES_LITE_WS_METADATA_KEY = "ws_request_header_x_openai_internal_codex_responses_lite"
-# Codex routes Responses Lite models using this protocol compatibility version.
-_CODEX_PROTOCOL_VERSION = "0.144.1"
 _PROMPT_CACHE_KEY_MAX_LENGTH = 64
 _SESSION_WEBSOCKET_CACHE_TTL_SECONDS = 5 * 60
 _WS_FALLBACK_SESSIONS: set[str] = set()
@@ -212,7 +208,7 @@ def _schedule_websocket_expiry(session_id: str, entry: _CachedWebSocketConnectio
 
 class OpenAICodexResponsesProvider(BaseProvider):
     name = "openai-codex"
-    thinking_levels: list[str] = DEFAULT_THINKING_LEVELS
+    default_thinking_levels: list[str] = DEFAULT_THINKING_LEVELS
 
     async def _stream_impl(
         self,
@@ -228,7 +224,7 @@ class OpenAICodexResponsesProvider(BaseProvider):
             raise RuntimeError(
                 "Not logged in to OpenAI. Use /login to authenticate. "
                 "If you are using an OpenAI-compatible API key instead, select a supported "
-                "provider/model such as deepseek/deepseek-v4 and set it as the default in "
+                "provider/model such as deepseek/deepseek-flash and set it as the default in "
                 "~/.config/kon/config.toml."
             )
 
@@ -269,38 +265,8 @@ class OpenAICodexResponsesProvider(BaseProvider):
             for tool in tools
         ]
 
-    def _uses_responses_lite(self) -> bool:
-        model = get_model(self.config.model, self.config.provider or self.name)
-        return bool(model and model.uses_responses_lite)
-
-    def _responses_lite_client_metadata(self) -> dict[str, str] | None:
-        if not self._uses_responses_lite():
-            return None
-        return {_RESPONSES_LITE_WS_METADATA_KEY: "true"}
-
-    def _strip_responses_lite_image_details(self, items: list[dict[str, Any]]) -> None:
-        for item in items:
-            content = item.get("content")
-            if isinstance(content, list):
-                for part in content:
-                    if isinstance(part, dict) and part.get("type") == "input_image":
-                        part.pop("detail", None)
-            output = item.get("output")
-            if isinstance(output, list):
-                for part in output:
-                    if isinstance(part, dict) and part.get("type") == "input_image":
-                        part.pop("detail", None)
-
     def _build_websocket_payload(self, body: dict[str, Any]) -> dict[str, Any]:
-        payload = {"type": "response.create", **body}
-        client_metadata = self._responses_lite_client_metadata()
-        if client_metadata:
-            existing_metadata = payload.get("client_metadata")
-            if isinstance(existing_metadata, dict):
-                payload["client_metadata"] = {**existing_metadata, **client_metadata}
-            else:
-                payload["client_metadata"] = client_metadata
-        return payload
+        return {"type": "response.create", **body}
 
     def _resolve_url(self) -> str:
         base = (self.config.base_url or "https://chatgpt.com/backend-api").rstrip("/")
@@ -328,25 +294,24 @@ class OpenAICodexResponsesProvider(BaseProvider):
         tools: list[ToolDefinition] | None,
         temperature: float | None,
     ) -> dict[str, Any]:
-        uses_responses_lite = self._uses_responses_lite()
-        instructions = system_prompt or "You are a helpful assistant."
         input_items = self._build_input(messages, None)
-        tool_payload = self._build_tools(tools)
-
-        if uses_responses_lite:
-            self._strip_responses_lite_image_details(input_items)
-            prefix: list[dict[str, Any]] = [
-                {"type": "additional_tools", "role": "developer", "tools": tool_payload}
-            ]
-            if instructions:
-                prefix.append(
+        # Sent as a leading input item because newer models apply top-level
+        # instructions after the input, which defeats prompt caching.
+        input_items.insert(
+            0,
+            {
+                "type": "message",
+                "role": "developer",
+                "content": [
                     {
-                        "type": "message",
-                        "role": "developer",
-                        "content": [{"type": "input_text", "text": instructions}],
+                        "type": "input_text",
+                        "text": sanitize_surrogates(
+                            system_prompt or "You are a helpful assistant."
+                        ),
                     }
-                )
-            input_items = [*prefix, *input_items]
+                ],
+            },
+        )
 
         body: dict[str, Any] = {
             "model": self.config.model,
@@ -356,16 +321,15 @@ class OpenAICodexResponsesProvider(BaseProvider):
             "include": ["reasoning.encrypted_content"],
             "text": {"verbosity": "low"},
             "tool_choice": "auto",
-            "parallel_tool_calls": not uses_responses_lite,
+            "parallel_tool_calls": True,
         }
-        if not uses_responses_lite:
-            body["instructions"] = instructions
 
         prompt_cache_key = _clamp_prompt_cache_key(self.config.session_id)
         if prompt_cache_key:
             body["prompt_cache_key"] = prompt_cache_key
 
-        if tool_payload and not uses_responses_lite:
+        tool_payload = self._build_tools(tools)
+        if tool_payload:
             body["tools"] = tool_payload
 
         effort = self.config.thinking_level
@@ -374,17 +338,9 @@ class OpenAICodexResponsesProvider(BaseProvider):
         elif effort == "ultra":
             effort = "max"
 
-        if uses_responses_lite:
-            # Responses Lite requires `reasoning.context` to always be
-            # `all_turns`, even when thinking is disabled; otherwise the
-            # backend rejects the request. Mirror the Codex CLI fix that
-            # constructs the reasoning payload unconditionally for lite models.
-            body["reasoning"] = {
-                "effort": effort or "none",
-                "summary": "auto",
-                "context": "all_turns",
-            }
-        elif effort and effort != "none":
+        if effort == "none":
+            body["reasoning"] = {"effort": "none"}
+        elif effort:
             body["reasoning"] = {"effort": effort, "summary": "auto"}
 
         temp = temperature if temperature is not None else self.config.temperature
@@ -399,13 +355,10 @@ class OpenAICodexResponsesProvider(BaseProvider):
             "chatgpt-account-id": account_id,
             "OpenAI-Beta": "responses=experimental",
             "originator": "kon",
-            "version": _CODEX_PROTOCOL_VERSION,
             "accept": "text/event-stream",
             "content-type": "application/json",
             "User-Agent": "kon",
         }
-        if self._uses_responses_lite():
-            headers[_RESPONSES_LITE_HEADER] = "true"
         if self.config.session_id:
             headers["session-id"] = self.config.session_id
             headers["thread-id"] = self.config.session_id
@@ -419,7 +372,6 @@ class OpenAICodexResponsesProvider(BaseProvider):
             "chatgpt-account-id": account_id,
             "OpenAI-Beta": _OPENAI_BETA_RESPONSES_WEBSOCKETS,
             "originator": "kon",
-            "version": _CODEX_PROTOCOL_VERSION,
             "User-Agent": "kon",
             "x-client-request-id": request_id,
             "session-id": request_id,
@@ -563,7 +515,13 @@ class OpenAICodexResponsesProvider(BaseProvider):
 
             elif event_type == "response.output_item.done":
                 item = event.get("item")
-                if not isinstance(item, dict) or item.get("type") != "function_call":
+                if not isinstance(item, dict):
+                    continue
+                if item.get("type") == "reasoning":
+                    yield ThinkPart(think="", signature=json.dumps(item))
+                elif item.get("type") == "message" and isinstance(item.get("phase"), str):
+                    yield TextPart(text="", phase=item["phase"])
+                if item.get("type") != "function_call":
                     continue
                 final_args = item.get("arguments")
                 if not isinstance(final_args, str):
@@ -750,7 +708,12 @@ class OpenAICodexResponsesProvider(BaseProvider):
         return entry, False, release_new
 
     def _response_item_for_cache(self, item: dict[str, Any]) -> dict[str, Any] | None:
+        # Must match how _build_input replays the same item, or the cached
+        # connection can't be continued and the full input is sent again.
         item_type = item.get("type")
+        if item_type == "reasoning":
+            return item
+
         if item_type == "message":
             content: list[dict[str, Any]] = []
             raw_content = item.get("content")
@@ -770,12 +733,15 @@ class OpenAICodexResponsesProvider(BaseProvider):
                             content.append({"type": "refusal", "refusal": refusal})
             if not content:
                 return None
-            return {
+            message = {
                 "type": "message",
                 "role": "assistant",
                 "content": content,
                 "status": "completed",
             }
+            if isinstance(item.get("phase"), str):
+                message["phase"] = item["phase"]
+            return message
 
         if item_type == "function_call":
             call_id = item.get("call_id")

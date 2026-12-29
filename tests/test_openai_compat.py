@@ -28,8 +28,9 @@ def test_detect_compat_disables_developer_role_for_local_api() -> None:
     assert compat.supports_reasoning_effort is True
 
 
-def test_detect_compat_maps_glm_5_3_reasoning_effort() -> None:
-    compat = _detect_compat("zhipu", "https://api.z.ai/api/coding/paas/v4", "glm-5.3-flash")
+@pytest.mark.parametrize("model", ["glm-5.4", "glm-5.3-flash"])
+def test_detect_compat_maps_glm_reasoning_effort(model: str) -> None:
+    compat = _detect_compat("zhipu", "https://api.z.ai/api/coding/paas/v4", model)
 
     assert compat.thinking_format == "zai"
     assert compat.reasoning_effort_map == {
@@ -38,7 +39,9 @@ def test_detect_compat_maps_glm_5_3_reasoning_effort() -> None:
         "medium": "high",
         "high": "high",
         "xhigh": "max",
+        "max": "max",
     }
+    assert compat.max_tokens_field == "max_tokens"
 
 
 def test_detect_compat_maps_deepseek_reasoning_effort() -> None:
@@ -235,7 +238,7 @@ def test_openai_codex_request_uses_session_for_prompt_caching() -> None:
     provider = OpenAICodexResponsesProvider(
         ProviderConfig(
             base_url="https://chatgpt.com/backend-api",
-            model="gpt-5.5",
+            model="gpt-6-luna",
             provider="openai-codex",
             session_id="session-123",
         )
@@ -245,7 +248,6 @@ def test_openai_codex_request_uses_session_for_prompt_caching() -> None:
     headers = provider._build_headers("token", "account")
 
     assert body["prompt_cache_key"] == "session-123"
-    assert headers["version"] == "0.144.1"
     assert headers["session-id"] == "session-123"
     assert headers["thread-id"] == "session-123"
     assert headers["x-client-request-id"] == "session-123"
@@ -254,7 +256,7 @@ def test_openai_codex_request_uses_session_for_prompt_caching() -> None:
 def test_openai_codex_request_omits_prompt_cache_fields_without_session() -> None:
     provider = OpenAICodexResponsesProvider(
         ProviderConfig(
-            base_url="https://chatgpt.com/backend-api", model="gpt-5.5", provider="openai-codex"
+            base_url="https://chatgpt.com/backend-api", model="gpt-6-luna", provider="openai-codex"
         )
     )
 
@@ -269,17 +271,17 @@ def test_openai_codex_request_omits_prompt_cache_fields_without_session() -> Non
 
 def test_openai_codex_request_maps_ultra_to_max() -> None:
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(model="gpt-5.6-sol", provider="openai-codex", thinking_level="ultra")
+        ProviderConfig(model="gpt-6.2-sol", provider="openai-codex", thinking_level="ultra")
     )
 
     body = provider._build_request_body([], "You are helpful", None, None)
 
-    assert body["reasoning"] == {"effort": "max", "summary": "auto", "context": "all_turns"}
+    assert body["reasoning"] == {"effort": "max", "summary": "auto"}
 
 
 def test_openai_responses_request_maps_ultra_to_max() -> None:
     provider = OpenAIResponsesProvider(
-        ProviderConfig(model="gpt-5.6-sol", provider="openai", thinking_level="ultra")
+        ProviderConfig(model="gpt-6.2-sol", provider="openai", thinking_level="ultra")
     )
 
     params = provider._build_params([], "You are helpful", None, None)
