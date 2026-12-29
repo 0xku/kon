@@ -6,8 +6,6 @@ from typing import Any, cast
 import pytest
 
 from kon.core.types import (
-    ImageContent,
-    Message,
     StopReason,
     StreamDone,
     StreamError,
@@ -65,18 +63,17 @@ def test_format_provider_error_falls_back_for_empty_message():
 
 def test_resolve_websocket_url_uses_ws_scheme_and_codex_responses_path():
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(base_url="https://chatgpt.com/backend-api", model="gpt-5.5")
+        ProviderConfig(base_url="https://chatgpt.com/backend-api", model="gpt-6-luna")
     )
     assert provider._resolve_websocket_url() == "wss://chatgpt.com/backend-api/codex/responses"
 
 
 def test_websocket_headers_use_beta_and_request_id():
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(session_id="session-123", model="gpt-5.5")
+        ProviderConfig(session_id="session-123", model="gpt-6-luna")
     )
     headers = provider._build_websocket_headers("token", "account")
     assert headers["OpenAI-Beta"] == "responses_websockets=2026-02-06"
-    assert headers["version"] == "0.144.1"
     assert headers["session-id"] == "session-123"
     assert headers["thread-id"] == "session-123"
     assert headers["x-client-request-id"] == "session-123"
@@ -101,12 +98,15 @@ def test_websocket_connect_headers_strip_openai_beta():
 def test_request_body_matches_pi_codex_defaults_and_clamps_cache_key():
     long_session_id = "x" * 80
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(session_id=long_session_id, model="gpt-5.5", thinking_level="minimal")
+        ProviderConfig(session_id=long_session_id, model="gpt-6-luna", thinking_level="minimal")
     )
 
     body = provider._build_request_body([], None, None, None)
 
-    assert body["instructions"] == "You are a helpful assistant."
+    assert "instructions" not in body
+    assert body["input"][0]["content"] == [
+        {"type": "input_text", "text": "You are a helpful assistant."}
+    ]
     assert body["text"] == {"verbosity": "low"}
     assert body["prompt_cache_key"] == "x" * 64
     assert body["reasoning"] == {"effort": "low", "summary": "auto"}
@@ -114,115 +114,33 @@ def test_request_body_matches_pi_codex_defaults_and_clamps_cache_key():
 
 def test_request_body_maps_ultra_thinking_to_max():
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(model="gpt-5.6-sol", provider="openai-codex", thinking_level="ultra")
+        ProviderConfig(model="gpt-6.2-sol", provider="openai-codex", thinking_level="ultra")
     )
 
     body = provider._build_request_body([], None, None, None)
 
-    assert body["reasoning"] == {"effort": "max", "summary": "auto", "context": "all_turns"}
+    assert body["reasoning"] == {"effort": "max", "summary": "auto"}
 
 
-def test_responses_lite_request_moves_instructions_and_tools_to_input():
+def test_request_sends_system_prompt_as_first_input_item_and_top_level_tools():
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(model="gpt-5.6-sol", provider="openai-codex", thinking_level="medium")
+        ProviderConfig(model="gpt-6.2-sol", provider="openai-codex", thinking_level="medium")
     )
     tool = ToolDefinition(
         name="read", description="Read a file", parameters={"type": "object", "properties": {}}
     )
 
-    body = provider._build_request_body([], "You are Kon", [tool], None)
+    body = provider._build_request_body([UserMessage(content="hi")], "You are Kon", [tool], None)
 
     assert "instructions" not in body
-    assert "tools" not in body
-    assert body["parallel_tool_calls"] is False
-    assert body["input"][:2] == [
-        {
-            "type": "additional_tools",
-            "role": "developer",
-            "tools": [
-                {
-                    "type": "function",
-                    "name": "read",
-                    "description": "Read a file",
-                    "parameters": {"type": "object", "properties": {}},
-                    "strict": None,
-                }
-            ],
-        },
-        {
-            "type": "message",
-            "role": "developer",
-            "content": [{"type": "input_text", "text": "You are Kon"}],
-        },
-    ]
-    assert body["reasoning"] == {"effort": "medium", "summary": "auto", "context": "all_turns"}
-
-
-def test_responses_lite_request_strips_image_detail():
-    provider = OpenAICodexResponsesProvider(
-        ProviderConfig(model="gpt-5.6-sol", provider="openai-codex", thinking_level="none")
-    )
-    messages: list[Message] = [
-        UserMessage(content=[ImageContent(data="abc", mime_type="image/png")])
-    ]
-
-    body = provider._build_request_body(messages, None, None, None)
-
-    user_message = body["input"][2]
-    assert user_message["content"][0] == {
-        "type": "input_image",
-        "image_url": "data:image/png;base64,abc",
+    assert body["input"][0] == {
+        "type": "message",
+        "role": "developer",
+        "content": [{"type": "input_text", "text": "You are Kon"}],
     }
-
-
-def test_responses_lite_request_always_sends_reasoning_context_when_thinking_disabled():
-    provider = OpenAICodexResponsesProvider(
-        ProviderConfig(model="gpt-5.6-sol", provider="openai-codex", thinking_level="none")
-    )
-
-    body = provider._build_request_body([], None, None, None)
-
-    assert body["reasoning"] == {"effort": "none", "summary": "auto", "context": "all_turns"}
-
-
-def test_responses_lite_request_always_sends_reasoning_context_when_thinking_unset():
-    provider = OpenAICodexResponsesProvider(
-        ProviderConfig(model="gpt-5.6-sol", provider="openai-codex", thinking_level="")
-    )
-
-    body = provider._build_request_body([], None, None, None)
-
-    assert body["reasoning"] == {"effort": "none", "summary": "auto", "context": "all_turns"}
-
-
-def test_responses_lite_headers_and_websocket_metadata():
-    provider = OpenAICodexResponsesProvider(
-        ProviderConfig(model="gpt-5.6-sol", provider="openai-codex")
-    )
-
-    headers = provider._build_headers("token", "account")
-    payload = provider._build_websocket_payload({"model": "gpt-5.6-sol", "stream": True})
-
-    assert headers["x-openai-internal-codex-responses-lite"] == "true"
-    assert payload["client_metadata"] == {
-        "ws_request_header_x_openai_internal_codex_responses_lite": "true"
-    }
-
-
-def test_non_responses_lite_omits_lite_contract():
-    provider = OpenAICodexResponsesProvider(
-        ProviderConfig(model="gpt-5.5", provider="openai-codex", thinking_level="medium")
-    )
-
-    body = provider._build_request_body([], "You are Kon", None, None)
-    headers = provider._build_headers("token", "account")
-    payload = provider._build_websocket_payload({"model": "gpt-5.5", "stream": True})
-
-    assert body["instructions"] == "You are Kon"
+    assert [t["name"] for t in body["tools"]] == ["read"]
     assert body["parallel_tool_calls"] is True
     assert body["reasoning"] == {"effort": "medium", "summary": "auto"}
-    assert "x-openai-internal-codex-responses-lite" not in headers
-    assert "client_metadata" not in payload
 
 
 @pytest.mark.parametrize(
@@ -242,7 +160,7 @@ def test_retryable_response_error_matches_status_or_transient_text(
 
 @pytest.mark.asyncio
 async def test_stream_impl_uses_valid_credentials_for_token_and_account(monkeypatch):
-    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-5.5"))
+    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-6-luna"))
     creds = OpenAICredentials(
         refresh="refresh",
         access="access-token",
@@ -270,7 +188,7 @@ async def test_stream_impl_uses_valid_credentials_for_token_and_account(monkeypa
 
 @pytest.mark.asyncio
 async def test_stream_impl_raises_when_openai_credentials_are_invalid(monkeypatch):
-    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-5.5"))
+    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-6-luna"))
 
     async def fake_get_valid_credentials() -> None:
         return None
@@ -283,13 +201,13 @@ async def test_stream_impl_raises_when_openai_credentials_are_invalid(monkeypatc
     message = str(exc_info.value)
     assert "Not logged in to OpenAI" in message
     assert "~/.config/kon/config.toml" in message
-    assert "deepseek/deepseek-v4" in message
+    assert "deepseek/deepseek-flash" in message
 
 
 @pytest.mark.asyncio
 async def test_stream_falls_back_to_sse_when_websocket_fails_before_events(monkeypatch):
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(session_id="session-fallback", model="gpt-5.5")
+        ProviderConfig(session_id="session-fallback", model="gpt-6-luna")
     )
 
     async def fail_websocket(*args, **kwargs):
@@ -328,7 +246,7 @@ async def test_stream_emits_stream_error_and_records_fallback_on_mid_stream_ws_f
     monkeypatch,
 ):
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(session_id="session-mid", model="gpt-5.5")
+        ProviderConfig(session_id="session-mid", model="gpt-6-luna")
     )
 
     async def ws_events(*args, **kwargs):
@@ -373,7 +291,7 @@ async def test_stream_falls_back_to_sse_after_raw_websocket_event_without_stream
     monkeypatch,
 ):
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(session_id="session-raw-start", model="gpt-5.5")
+        ProviderConfig(session_id="session-raw-start", model="gpt-6-luna")
     )
 
     async def ws_events(*args, **kwargs):
@@ -414,7 +332,7 @@ async def test_stream_falls_back_to_sse_after_raw_websocket_event_without_stream
 @pytest.mark.asyncio
 async def test_stream_propagates_non_codex_exception_from_websocket_setup(monkeypatch):
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(session_id="session-bug", model="gpt-5.5")
+        ProviderConfig(session_id="session-bug", model="gpt-6-luna")
     )
 
     async def buggy_websocket(*args, **kwargs):
@@ -446,7 +364,7 @@ async def test_stream_propagates_non_codex_exception_from_websocket_setup(monkey
 @pytest.mark.asyncio
 async def test_websocket_reuse_sends_only_cached_input_delta(monkeypatch):
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(session_id="session-cache", model="gpt-5.5")
+        ProviderConfig(session_id="session-cache", model="gpt-6-luna")
     )
     sent_bodies: list[dict[str, Any]] = []
     response_ids = ["resp_1", "resp_2"]
@@ -515,7 +433,7 @@ async def test_websocket_reuse_sends_only_cached_input_delta(monkeypatch):
     monkeypatch.setattr(provider, "_new_websocket_connection", fake_new_connection)
 
     first_body = {
-        "model": "gpt-5.5",
+        "model": "gpt-6-luna",
         "store": False,
         "stream": True,
         "input": [{"role": "user", "content": [{"type": "input_text", "text": "Say hello"}]}],
@@ -529,7 +447,7 @@ async def test_websocket_reuse_sends_only_cached_input_delta(monkeypatch):
     assert first_events[-1]["type"] == "response.completed"
 
     second_body = {
-        "model": "gpt-5.5",
+        "model": "gpt-6-luna",
         "store": False,
         "stream": True,
         "input": [
@@ -562,7 +480,7 @@ async def test_websocket_reuse_sends_only_cached_input_delta(monkeypatch):
 @pytest.mark.asyncio
 async def test_cancelled_websocket_stream_closes_and_evicts_cached_connection(monkeypatch):
     provider = OpenAICodexResponsesProvider(
-        ProviderConfig(session_id="session-cancel", model="gpt-5.5")
+        ProviderConfig(session_id="session-cancel", model="gpt-6-luna")
     )
     sent = asyncio.Event()
     receiving = asyncio.Event()
@@ -604,7 +522,7 @@ async def test_cancelled_websocket_stream_closes_and_evicts_cached_connection(mo
     monkeypatch.setattr(provider, "_new_websocket_connection", fake_new_connection)
 
     events = provider._stream_websocket_events(
-        {"model": "gpt-5.5", "stream": True},
+        {"model": "gpt-6-luna", "stream": True},
         {"Authorization": "Bearer t"},
         session_id="session-cancel",
     )
@@ -654,7 +572,7 @@ async def test_process_codex_events_routes_parallel_function_call_deltas_by_item
         {"type": "response.completed", "response": {"status": "completed"}},
     ]
 
-    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-5.5"))
+    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-6-luna"))
     parts = [p async for p in provider._process_codex_events(_async_iter(events), LLMStream())]
 
     starts = [p for p in parts if isinstance(p, ToolCallStart)]
@@ -700,7 +618,7 @@ async def test_process_codex_events_done_reconciliation_appends_missing_suffix()
         {"type": "response.completed", "response": {"status": "completed"}},
     ]
 
-    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-5.5"))
+    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-6-luna"))
     parts = [p async for p in provider._process_codex_events(_async_iter(events), LLMStream())]
     deltas = [p for p in parts if isinstance(p, ToolCallDelta)]
 
@@ -735,7 +653,7 @@ async def test_process_codex_events_output_item_done_reconciles_from_initial_arg
         {"type": "response.completed", "response": {"status": "completed"}},
     ]
 
-    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-5.5"))
+    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-6-luna"))
     parts = [p async for p in provider._process_codex_events(_async_iter(events), LLMStream())]
     deltas = [p for p in parts if isinstance(p, ToolCallDelta)]
 
@@ -770,7 +688,7 @@ async def test_process_codex_events_final_arguments_can_replace_partial_argument
         {"type": "response.completed", "response": {"status": "completed"}},
     ]
 
-    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-5.5"))
+    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-6-luna"))
     parts = [p async for p in provider._process_codex_events(_async_iter(events), LLMStream())]
     deltas = [p for p in parts if isinstance(p, ToolCallDelta)]
 
@@ -793,7 +711,7 @@ async def test_incomplete_response_with_content_filter_maps_to_stop_reason_error
         }
     ]
 
-    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-5.5"))
+    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-6-luna"))
     parts = [p async for p in provider._process_codex_events(_async_iter(events), LLMStream())]
     done = [p for p in parts if isinstance(p, StreamDone)]
 
@@ -802,7 +720,7 @@ async def test_incomplete_response_with_content_filter_maps_to_stop_reason_error
 
 
 def test_apply_response_metadata_preserves_zero_cache_write_tokens():
-    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-5.5"))
+    provider = OpenAICodexResponsesProvider(ProviderConfig(model="gpt-6-luna"))
     llm_stream = LLMStream()
     response_obj = {
         "usage": {

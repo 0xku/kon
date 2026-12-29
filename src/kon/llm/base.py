@@ -11,6 +11,7 @@ import httpx
 from kon import config as kon_config
 
 from ..core.types import Message, StreamPart, ToolDefinition, Usage
+from .models import get_model
 
 DEFAULT_THINKING_LEVELS: list[str] = [
     "none",
@@ -22,6 +23,22 @@ DEFAULT_THINKING_LEVELS: list[str] = [
     "max",
     "ultra",
 ]
+
+
+def closest_thinking_level(level: str, supported: list[str]) -> str:
+    """Pick the supported level nearest to ``level``, preferring the higher one on a tie."""
+    if level in supported or not supported:
+        return level
+    order = DEFAULT_THINKING_LEVELS
+    if level not in order:
+        return supported[0]
+    target = order.index(level)
+    ranked = [candidate for candidate in supported if candidate in order]
+    if not ranked:
+        return supported[0]
+    return min(ranked, key=lambda c: (abs(order.index(c) - target), -order.index(c)))
+
+
 LOCAL_API_KEY_PLACEHOLDER = "kon-local"
 AuthMode = Literal["auto", "required", "none"]
 
@@ -162,10 +179,19 @@ class LLMStream(AsyncIterator["StreamPart"]):
 
 class BaseProvider(ABC):
     name: str
-    thinking_levels: list[str] = DEFAULT_THINKING_LEVELS
+    default_thinking_levels: list[str] = DEFAULT_THINKING_LEVELS
 
     def __init__(self, config: ProviderConfig):
         self.config = config
+
+    @property
+    def thinking_levels(self) -> list[str]:
+        # Looked up on access because the runtime can change config.model in place.
+        provider = self.config.provider or self.name
+        model = get_model(self.config.model, provider)
+        if model and model.provider == provider and model.thinking_levels:
+            return list(model.thinking_levels)
+        return self.default_thinking_levels
 
     @property
     def thinking_level(self) -> str:

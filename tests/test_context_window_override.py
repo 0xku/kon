@@ -39,7 +39,7 @@ def test_override_beats_catalog_and_survives_model_switch(make_runtime):
     rt = make_runtime(50_000, "deepseek-flash", "deepseek")
     assert _prepared(rt).config.context_window == 50_000
 
-    target = get_model("glm-5.3", "zhipu")
+    target = get_model("glm-5.4", "zhipu")
     assert target is not None
     rt.switch_model(target)
     assert _prepared(rt).config.context_window == 50_000

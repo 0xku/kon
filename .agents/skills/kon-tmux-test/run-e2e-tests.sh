@@ -13,7 +13,7 @@ SESSION_NAME=${SESSION_NAME:-"kon-test"}
 TEST_DIR=${TEST_DIR:-"/tmp/kon-test-project"}
 TEST_HOME=${TEST_HOME:-"/tmp/kon-e2e-home"}
 KON_DIR=${KON_DIR:-"$PWD"}                   # use caller's current working directory
-KON_CMD=${KON_CMD:-"uv run kon --model gpt-5.5"}
+KON_CMD=${KON_CMD:-"uv run kon --model gpt-6.2-sol"}
 KEEP_E2E_HOME=${KEEP_E2E_HOME:-0}
 
 # Helper functions

@@ -124,7 +124,7 @@ options:
 
 ```bash
 # choose a provider and model explicitly
-kon --provider openai-codex -m gpt-5.6-sol
+kon --provider openai-codex -m gpt-6.2-sol
 
 # continue your latest session
 kon -c
@@ -228,7 +228,7 @@ config_version = 6
 
 [llm]
 default_provider = "openai-codex" # "openai", "zhipu", "deepseek", "xai", "github-copilot", "openai-codex", "azure-ai-foundry"
-default_model = "gpt-5.6-sol"
+default_model = "gpt-6.2-sol"
 default_base_url = ""             # override the provider endpoint (e.g. a local server)
 default_thinking_level = "low"    # "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
 tool_call_idle_timeout_seconds = 180
@@ -277,7 +277,7 @@ enabled = true                    # play audio when a task finishes, errors, or 
 volume = 0.5                      # 0.0 (muted) to 1.0 (full)
 ```
 
-The `ui.hidden_models` list trims the `/model` picker. Use a provider name (`"github-copilot"`) to hide every model from that provider, or `"provider:model"` (`"github-copilot:gpt-5.6-sol"`) to hide a single model. Hidden models stay usable via config defaults or session resume — they're just removed from the picker.
+The `ui.hidden_models` list trims the `/model` picker. Use a provider name (`"github-copilot"`) to hide every model from that provider, or `"provider:model"` (`"github-copilot:gpt-6.2-sol"`) to hide a single model. Hidden models stay usable via config defaults or session resume — they're just removed from the picker.
 
 ### Core tools
 
@@ -588,12 +588,12 @@ kon --provider deepseek --model deepseek-flash
 kon --provider openrouter --model vendor/model-name
 ```
 
-Any OpenRouter model ID (e.g. `anthropic/claude-sonnet-4`) works with `--model` — OpenRouter's full catalog isn't duplicated in Kon's model list.
+Any OpenRouter model ID (e.g. `anthropic/claude-sonnet-5.6`) works with `--model` — OpenRouter's full catalog isn't duplicated in Kon's model list.
 
 After signing in to xAI via `/login`, launch Grok with:
 
 ```bash
-kon --provider xai --model grok-4.6
+kon --provider xai --model grok-4.7
 ```
 
 ### Local models

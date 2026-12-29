@@ -11,7 +11,7 @@ def test_azure_ai_foundry_inherits_anthropic_conversion():
     provider = AzureAIFoundryProvider.__new__(AzureAIFoundryProvider)
     assert provider.name == "azure-ai-foundry"
     # Should have anthropic thinking levels
-    assert "xhigh" in provider.thinking_levels
+    assert "xhigh" in provider.default_thinking_levels
 
 
 def test_azure_ai_foundry_requires_api_key():

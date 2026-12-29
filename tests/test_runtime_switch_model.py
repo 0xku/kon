@@ -54,7 +54,9 @@ def test_create_provider_does_not_require_oauth_credentials(
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
 
-    provider = create_provider(api_type, ProviderConfig(model="gpt-5.5", provider=provider_name))
+    provider = create_provider(
+        api_type, ProviderConfig(model="gpt-6.2-sol", provider=provider_name)
+    )
 
     assert provider.name == expected_name
 
@@ -64,7 +66,7 @@ def test_initialize_creates_openai_codex_agent_without_credentials(tmp_path, mon
 
     runtime = ConversationRuntime(
         cwd=str(tmp_path),
-        model="gpt-5.5",
+        model="gpt-6.2-sol",
         model_provider="openai-codex",
         api_key=None,
         base_url=None,
@@ -84,7 +86,7 @@ def test_initialize_creates_openai_codex_agent_without_credentials(tmp_path, mon
 def test_switch_model_recreates_provider_when_openai_compatible_base_url_changes(monkeypatch):
     initial_provider = _FakeProvider(
         ProviderConfig(
-            provider="zhipu", base_url="https://api.z.ai/api/coding/paas/v4", model="glm-5.3"
+            provider="zhipu", base_url="https://api.z.ai/api/coding/paas/v4", model="glm-5.4"
         )
     )
     runtime = _runtime_with_provider(initial_provider)
@@ -142,9 +144,7 @@ def test_switch_model_uses_default_provider_base_url_override(monkeypatch):
     monkeypatch.setattr(kon_config.llm, "default_base_url", "https://proxy.example.com/v1")
     initial_provider = _FakeProvider(
         ProviderConfig(
-            provider="openai-codex",
-            base_url="https://chatgpt.com/backend-api",
-            model="gpt-5.6-luna",
+            provider="openai-codex", base_url="https://chatgpt.com/backend-api", model="gpt-6-luna"
         )
     )
     runtime = _runtime_with_provider(initial_provider)
@@ -185,7 +185,7 @@ def test_switch_model_explicit_base_url_wins(monkeypatch):
         tools=[],
     )
     runtime.provider = initial_provider
-    target = get_model("gpt-5.6-luna", "openai-codex")
+    target = get_model("gpt-6-luna", "openai-codex")
     assert target is not None
 
     created_configs: list[ProviderConfig] = []
@@ -207,7 +207,7 @@ def test_switch_model_explicit_base_url_wins(monkeypatch):
 def test_switch_model_creates_provider_when_provider_is_none(monkeypatch):
     runtime = ConversationRuntime(
         cwd="/test/project",
-        model="glm-5.3",
+        model="glm-5.4",
         model_provider="zhipu",
         api_key="test-key",
         base_url=None,
@@ -322,3 +322,26 @@ def test_load_session_reuses_provider_when_runtime_provider_unknown_and_apis_mat
     assert runtime.provider is initial_provider
     assert runtime.model == target.id
     assert runtime.model_provider == target.provider
+
+
+def test_switch_model_moves_thinking_level_to_one_the_model_supports():
+    provider = create_provider(
+        ApiType.OPENAI_COMPLETIONS,
+        ProviderConfig(
+            api_key="test-key",
+            provider="deepseek",
+            base_url="https://api.deepseek.com",
+            model="deepseek-flash",
+            thinking_level="none",
+        ),
+    )
+    runtime = _runtime_with_provider(provider)
+    runtime.thinking_level = "none"
+    target = get_model("gpt-6.2-sol", "openai-codex")
+    assert target is not None
+
+    runtime.switch_model(target)
+
+    assert runtime.thinking_level == "low"
+    assert runtime.provider is not None
+    assert runtime.provider.thinking_level == "low"

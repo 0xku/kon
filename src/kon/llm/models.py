@@ -25,7 +25,7 @@ class ApiType(Enum):
 
 @dataclass
 class Model:
-    id: str  # Model ID (e.g., "glm-5.3", "claude-opus-4.6")
+    id: str  # Model ID (e.g., "glm-5.4", "claude-opus-5.6")
     provider: str  # "openai", "zhipu", "github-copilot", "openai-codex"
     api: ApiType  # Which API format to use
     base_url: str  # API endpoint
@@ -34,20 +34,25 @@ class Model:
     supports_thinking: bool  # Reasoning/thinking support
     context_window: int | None = None  # Max context (None = use config default)
     vision_model: str | None = None  # Fallback vision model if no native support
-    uses_responses_lite: bool = False  # Codex Responses Lite request contract
+    # Levels the model accepts (None = use the provider's defaults)
+    thinking_levels: tuple[str, ...] | None = None
 
+
+_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+_LOW_HIGH_MAX = ("low", "high", "max")
 
 MODELS: dict[str, Model] = {
     # ZhiPu models
-    "glm-5.3": Model(
-        id="glm-5.3",
+    "glm-5.4": Model(
+        id="glm-5.4",
         provider="zhipu",
         api=ApiType.OPENAI_COMPLETIONS,
         base_url="https://api.z.ai/api/coding/paas/v4",
         max_tokens=131072,
-        supports_images=False,
+        supports_images=True,
         supports_thinking=True,
         context_window=1000000,
+        thinking_levels=_LOW_HIGH_MAX,
     ),
     "glm-5.3-flash": Model(
         id="glm-5.3-flash",
@@ -58,6 +63,7 @@ MODELS: dict[str, Model] = {
         supports_images=True,
         supports_thinking=True,
         context_window=1000000,
+        thinking_levels=_LOW_HIGH_MAX,
     ),
     # DeepSeek models (OpenAI-compatible Chat Completions API)
     "deepseek-flash": Model(
@@ -69,6 +75,7 @@ MODELS: dict[str, Model] = {
         supports_images=True,
         supports_thinking=True,
         context_window=1000000,
+        thinking_levels=("none", *_LOW_HIGH_MAX),
     ),
     "deepseek-v4-pro": Model(
         id="deepseek-v4-pro",
@@ -79,10 +86,11 @@ MODELS: dict[str, Model] = {
         supports_images=False,
         supports_thinking=True,
         context_window=1000000,
+        thinking_levels=("none", *_LOW_HIGH_MAX),
     ),
     # xAI models (Grok/X subscription OAuth via Responses API)
-    "grok-4.6": Model(
-        id="grok-4.6",
+    "grok-4.7": Model(
+        id="grok-4.7",
         provider="xai",
         api=ApiType.XAI_RESPONSES,
         base_url="https://api.x.ai/v1",
@@ -90,137 +98,154 @@ MODELS: dict[str, Model] = {
         supports_images=True,
         supports_thinking=True,
         context_window=500000,
+        thinking_levels=("low", "medium", "high", "xhigh"),
     ),
     # GitHub Copilot models - Claude (uses Anthropic Messages API for thinking support)
-    "claude-sonnet-4.6-copilot": Model(
-        id="claude-sonnet-4.6",
+    "claude-opus-5.6-copilot": Model(
+        id="claude-opus-5.6",
         provider="github-copilot",
         api=ApiType.ANTHROPIC_COPILOT,
         base_url="https://api.individual.githubcopilot.com",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
+        context_window=1000000,
+        thinking_levels=_EFFORT_LEVELS,
     ),
-    "claude-opus-4.6-copilot": Model(
-        id="claude-opus-4.6",
+    "claude-sonnet-5.6-copilot": Model(
+        id="claude-sonnet-5.6",
         provider="github-copilot",
         api=ApiType.ANTHROPIC_COPILOT,
         base_url="https://api.individual.githubcopilot.com",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
+        context_window=1000000,
+        thinking_levels=_EFFORT_LEVELS,
     ),
-    # GitHub Copilot models - GPT/Codex (uses OpenAI Responses API)
-    "gpt-5.6-sol-copilot": Model(
-        id="gpt-5.6-sol",
+    "claude-haiku-5.5-copilot": Model(
+        id="claude-haiku-5.5",
+        provider="github-copilot",
+        api=ApiType.ANTHROPIC_COPILOT,
+        base_url="https://api.individual.githubcopilot.com",
+        max_tokens=128000,
+        supports_images=True,
+        supports_thinking=True,
+        context_window=1000000,
+        thinking_levels=("none", *_EFFORT_LEVELS),
+    ),
+    # GitHub Copilot models - GPT (uses OpenAI Responses API; context is the input limit)
+    "gpt-6.3-astra-copilot": Model(
+        id="gpt-6.3-astra",
         provider="github-copilot",
         api=ApiType.GITHUB_COPILOT_RESPONSES,
         base_url="https://api.individual.githubcopilot.com",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
-        context_window=372000,
+        context_window=922000,
+        thinking_levels=_EFFORT_LEVELS,
     ),
-    "gpt-5.6-terra-copilot": Model(
-        id="gpt-5.6-terra",
+    "gpt-6.2-sol-copilot": Model(
+        id="gpt-6.2-sol",
         provider="github-copilot",
         api=ApiType.GITHUB_COPILOT_RESPONSES,
         base_url="https://api.individual.githubcopilot.com",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
-        context_window=372000,
+        context_window=922000,
+        thinking_levels=_EFFORT_LEVELS,
     ),
-    "gpt-5.6-luna-copilot": Model(
-        id="gpt-5.6-luna",
+    "gpt-6.1-terra-copilot": Model(
+        id="gpt-6.1-terra",
         provider="github-copilot",
         api=ApiType.GITHUB_COPILOT_RESPONSES,
         base_url="https://api.individual.githubcopilot.com",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
-        context_window=372000,
+        context_window=922000,
+        thinking_levels=("none", *_EFFORT_LEVELS),
     ),
-    "gpt-5.5-copilot": Model(
-        id="gpt-5.5",
+    "gpt-6-luna-copilot": Model(
+        id="gpt-6-luna",
         provider="github-copilot",
         api=ApiType.GITHUB_COPILOT_RESPONSES,
         base_url="https://api.individual.githubcopilot.com",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
+        context_window=922000,
+        thinking_levels=("none", *_EFFORT_LEVELS),
     ),
     # OpenAI Codex OAuth models (ChatGPT Plus/Pro subscription)
-    "gpt-5.6-sol": Model(
-        id="gpt-5.6-sol",
+    "gpt-6.3-astra": Model(
+        id="gpt-6.3-astra",
         provider="openai-codex",
         api=ApiType.OPENAI_CODEX_RESPONSES,
         base_url="https://chatgpt.com/backend-api",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
-        context_window=372000,
-        uses_responses_lite=True,
+        context_window=272000,
+        thinking_levels=_EFFORT_LEVELS,
     ),
-    "gpt-5.6-terra": Model(
-        id="gpt-5.6-terra",
+    "gpt-6.2-sol": Model(
+        id="gpt-6.2-sol",
         provider="openai-codex",
         api=ApiType.OPENAI_CODEX_RESPONSES,
         base_url="https://chatgpt.com/backend-api",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
-        context_window=372000,
-        uses_responses_lite=True,
+        context_window=500000,
+        thinking_levels=_EFFORT_LEVELS,
     ),
-    "gpt-5.6-luna": Model(
-        id="gpt-5.6-luna",
+    "gpt-6.1-terra": Model(
+        id="gpt-6.1-terra",
         provider="openai-codex",
         api=ApiType.OPENAI_CODEX_RESPONSES,
         base_url="https://chatgpt.com/backend-api",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
-        context_window=372000,
-        uses_responses_lite=True,
+        context_window=500000,
+        thinking_levels=("none", *_EFFORT_LEVELS),
     ),
-    "gpt-5.5": Model(
-        id="gpt-5.5",
+    "gpt-6-luna": Model(
+        id="gpt-6-luna",
         provider="openai-codex",
         api=ApiType.OPENAI_CODEX_RESPONSES,
         base_url="https://chatgpt.com/backend-api",
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
+        context_window=272000,
+        thinking_levels=("none", *_EFFORT_LEVELS),
     ),
     # Azure AI Foundry models (Anthropic via Azure)
-    "claude-sonnet-4.6-azure": Model(
-        id="claude-sonnet-4.6",
+    "claude-opus-5-6-azure": Model(
+        id="claude-opus-5-6",
         provider="azure-ai-foundry",
         api=ApiType.AZURE_AI_FOUNDRY,
         base_url="",  # resolved from AZURE_AI_FOUNDRY_BASE_URL env var
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
+        context_window=1000000,
+        thinking_levels=_EFFORT_LEVELS,
     ),
-    "claude-opus-4.6-azure": Model(
-        id="claude-opus-4.6",
+    "claude-sonnet-5-6-azure": Model(
+        id="claude-sonnet-5-6",
         provider="azure-ai-foundry",
         api=ApiType.AZURE_AI_FOUNDRY,
         base_url="",  # resolved from AZURE_AI_FOUNDRY_BASE_URL env var
-        max_tokens=8192 * 2,
+        max_tokens=128000,
         supports_images=True,
         supports_thinking=True,
-    ),
-    # Azure AI Foundry - Opus 4.7
-    "claude-opus-4.7-azure": Model(
-        id="claude-opus-4.7",
-        provider="azure-ai-foundry",
-        api=ApiType.AZURE_AI_FOUNDRY,
-        base_url="",  # resolved from AZURE_AI_FOUNDRY_BASE_URL env var
-        max_tokens=8192 * 2,
-        supports_images=True,
-        supports_thinking=True,
+        context_window=1000000,
+        thinking_levels=_EFFORT_LEVELS,
     ),
 }
 

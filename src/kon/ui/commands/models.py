@@ -80,5 +80,6 @@ class ModelCommands(CommandSupport):
         self._sync_runtime_state()
 
         info_bar.set_model(model.id, model.provider)
+        info_bar.set_thinking_level(self._runtime.thinking_level)
 
         chat.add_info_message(f"Model changed to {model.id} ({model.provider})")

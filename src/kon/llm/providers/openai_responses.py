@@ -47,7 +47,7 @@ COPILOT_HEADERS = {
 
 class OpenAIResponsesProvider(BaseProvider):
     name = "openai-responses"
-    thinking_levels: list[str] = DEFAULT_THINKING_LEVELS
+    default_thinking_levels: list[str] = DEFAULT_THINKING_LEVELS
 
     def __init__(self, config: ProviderConfig, headers: dict[str, str] | None = None):
         super().__init__(config)

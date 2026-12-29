@@ -12,7 +12,7 @@ from .openai_responses import OpenAIResponsesProvider
 
 class XaiResponsesProvider(OpenAIResponsesProvider):
     name = "xai"
-    thinking_levels: list[str] = ["low", "medium", "high"]  # noqa: RUF012
+    default_thinking_levels: list[str] = ["low", "medium", "high"]  # noqa: RUF012
 
     async def _stream_impl(
         self,

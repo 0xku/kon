@@ -20,7 +20,7 @@ from .llm import (
     get_provider_class,
     resolve_provider_api_type,
 )
-from .llm.base import AuthMode
+from .llm.base import AuthMode, closest_thinking_level
 from .loop import Agent, build_system_prompt
 from .session import CustomMessageEntry, MessageEntry, Session
 from .tools import BaseTool
@@ -236,7 +236,11 @@ class ConversationRuntime:
         if provider:
             valid_levels = provider.thinking_levels
             if thinking_level not in valid_levels:
-                thinking_level = valid_levels[0] if valid_levels else "high"
+                thinking_level = (
+                    closest_thinking_level(thinking_level, valid_levels)
+                    if valid_levels
+                    else "high"
+                )
                 provider.set_thinking_level(thinking_level)
 
         if not continue_recent and not resume_session:
@@ -367,6 +371,10 @@ class ConversationRuntime:
 
         if self.session:
             self.session.set_model(model.provider, model.id, target_base_url)
+        if self.provider and self.provider.thinking_levels:
+            level = closest_thinking_level(self.thinking_level, self.provider.thinking_levels)
+            if level != self.thinking_level:
+                self.set_thinking_level(level)
         if self.agent and self.provider:
             self.agent.provider = self.provider
 
@@ -415,7 +423,7 @@ class ConversationRuntime:
         if provider:
             valid_levels = provider.thinking_levels
             if valid_levels and thinking_level not in valid_levels:
-                thinking_level = valid_levels[0]
+                thinking_level = closest_thinking_level(thinking_level, valid_levels)
 
         # Commit only after all provider construction/validation above has succeeded.
         self.session = session

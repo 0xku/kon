@@ -65,7 +65,7 @@ def _runtime(
 def test_non_default_provider_model_uses_its_own_base_url(monkeypatch):
     rt = _runtime(monkeypatch)
 
-    _, url = rt._model_api_and_base_url("gpt-5.6-luna", "openai-codex")
+    _, url = rt._model_api_and_base_url("gpt-6-luna", "openai-codex")
 
     assert url == "https://chatgpt.com/backend-api"
 
@@ -73,7 +73,7 @@ def test_non_default_provider_model_uses_its_own_base_url(monkeypatch):
 def test_model_without_explicit_provider_resolves_own_provider_base_url(monkeypatch):
     rt = _runtime(monkeypatch)
 
-    _, url = rt._model_api_and_base_url("gpt-5.6-sol", None)
+    _, url = rt._model_api_and_base_url("gpt-6.2-sol", None)
 
     assert url == "https://chatgpt.com/backend-api"
 
@@ -89,7 +89,7 @@ def test_default_provider_keeps_config_base_url_override(monkeypatch):
 def test_explicit_base_url_wins_over_model_default(monkeypatch):
     rt = _runtime(monkeypatch, base_url="http://localhost:11434/v1")
 
-    _, url = rt._model_api_and_base_url("gpt-5.6-luna", "openai-codex")
+    _, url = rt._model_api_and_base_url("gpt-6-luna", "openai-codex")
 
     assert url == "http://localhost:11434/v1"
 

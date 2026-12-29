@@ -35,7 +35,7 @@ bash .agents/skills/kon-tmux-test/run-e2e-tests.sh
 KEEP_E2E_HOME=1 bash .agents/skills/kon-tmux-test/run-e2e-tests.sh
 
 # Optional: override launch command/provider/model
-KON_CMD='uv run kon --model gpt-5.5' \
+KON_CMD='uv run kon --model gpt-6.2-sol' \
   bash .agents/skills/kon-tmux-test/run-e2e-tests.sh
 ```
 
@@ -107,7 +107,7 @@ SESSION_NAME="kon-test"         # Tmux session name
 TEST_DIR="/tmp/kon-test-project" # Test project directory for tool execution
 TEST_HOME="/tmp/kon-e2e-home"    # Isolated HOME/config/session directory
 KON_DIR="$PWD"                  # Kon repo directory for tab completion tests
-KON_CMD="uv run kon --model gpt-5.5"
+KON_CMD="uv run kon --model gpt-6.2-sol"
 KEEP_E2E_HOME=0                 # Set to 1 to preserve temp HOME after run
 ```
 
