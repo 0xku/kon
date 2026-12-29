@@ -123,6 +123,9 @@ class AssistantMessage(BaseModel):
     content: list[TextContent | ThinkingContent | ToolCall]
     usage: Usage | None = None
     stop_reason: StopReason | None = None
+    # Which model produced this message; None for older sessions
+    provider: str | None = None
+    model: str | None = None
 
 
 class ToolResultMessage(BaseModel):

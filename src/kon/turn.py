@@ -333,7 +333,11 @@ class _TurnRunner:
             yield InterruptedEvent(message="Interrupted by user")
 
         assistant_message = AssistantMessage(
-            content=self._content, usage=self._stream.usage, stop_reason=self._stop_reason
+            content=self._content,
+            usage=self._stream.usage,
+            stop_reason=self._stop_reason,
+            provider=self._provider.config.provider or self._provider.name,
+            model=self._provider.config.model,
         )
         yield TurnEndEvent(
             turn=self._turn,
@@ -508,17 +512,24 @@ class _TurnRunner:
         return []
 
     def _on_think_part(self, think: str, signature: str | None) -> list[StreamEvent]:
-        # Anthropic can emit signature-only ThinkParts (redacted/
-        # encrypted reasoning with no plain-text). Capture the
-        # signature but don't open a thinking UI block, otherwise
-        # the renderer shows an empty bordered stub. Also trim any
-        # leading whitespace from the first visible thinking delta;
+        # A signature-only part closes a thinking block. Models can also emit
+        # one with no visible thinking; keep it for replay but don't open a
+        # thinking UI block, otherwise the renderer shows an empty stub.
+        if not think and signature:
+            is_open = self._current_state == StreamState.THINK
+            if is_open:
+                self._think_signature = signature
+            closed = self._finalize_current_state()
+            self._current_state = None
+            if not is_open:
+                self._content.append(ThinkingContent(thinking="", signature=signature))
+            return closed
+
+        # Trim leading whitespace from the first visible thinking delta;
         # Anthropic may emit an initial empty/space delta.
         if self._current_state != StreamState.THINK:
             think = think.lstrip()
             if not think:
-                if signature:
-                    self._think_signature = signature
                 return []
 
         events: list[StreamEvent] = []

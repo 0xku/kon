@@ -11,6 +11,7 @@ from anthropic.types import (
     MessageParam,
     MessageStartEvent,
     MessageStopEvent,
+    RedactedThinkingBlock,
     TextBlockParam,
     ThinkingBlock,
     ThinkingConfigEnabledParam,
@@ -42,6 +43,7 @@ from ...core.types import (
 )
 from ..base import BaseProvider, LLMStream, ProviderConfig, make_http_client, resolve_api_key
 from .anthropic_capabilities import lookup_capabilities, supports_adaptive_thinking
+from .replay import drop_foreign_thinking, portable_tool_call_id
 from .sanitize import sanitize_surrogates
 
 # Re-export for callers/tests that imported these names from this module.
@@ -53,6 +55,9 @@ _MIN_OUTPUT_TOKENS = 1024
 
 # Beta header for interleaved thinking on non-adaptive Claude 4 thinking models.
 _INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14"
+
+# Marks a stored signature as the payload of a `redacted_thinking` block.
+_REDACTED_PREFIX = "redacted_thinking:"
 
 
 def _adjust_max_tokens_for_thinking(
@@ -68,6 +73,11 @@ def _adjust_max_tokens_for_thinking(
     base = caller_max_tokens if caller_max_tokens is not None else _MIN_OUTPUT_TOKENS
     max_tokens = max(base + thinking_budget, thinking_budget + _MIN_OUTPUT_TOKENS)
     return max_tokens, thinking_budget
+
+
+def _is_foreign_signature(signature: str) -> bool:
+    # Chat Completions stores a field name and the Responses API stores JSON.
+    return signature.startswith(("reasoning", "{", "["))
 
 
 class AnthropicProvider(BaseProvider):
@@ -103,6 +113,23 @@ class AnthropicProvider(BaseProvider):
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> LLMStream:
+        create_kwargs = self._build_create_kwargs(
+            messages, system_prompt, tools, temperature, max_tokens
+        )
+        response = await self._client.messages.stream(**create_kwargs).__aenter__()
+
+        llm_stream = LLMStream()
+        llm_stream.set_iterator(self._process_stream(response, llm_stream))
+        return llm_stream
+
+    def _build_create_kwargs(
+        self,
+        messages: list[Message],
+        system_prompt: str | None,
+        tools: list[ToolDefinition] | None,
+        temperature: float | None,
+        max_tokens: int | None,
+    ) -> dict[str, Any]:
         anthropic_messages = self._convert_messages(messages)
         anthropic_tools = self._convert_tools(tools) if tools else None
 
@@ -157,19 +184,17 @@ class AnthropicProvider(BaseProvider):
             # Don't set temperature when thinking is enabled (defaults to 1)
         else:
             # Explicitly disable thinking on models that default to thinking-on.
-            if caps.adaptive_thinking:
+            if caps.adaptive_thinking and caps.can_disable_thinking:
                 create_kwargs["thinking"] = {"type": "disabled"}
-            if temp is not None:
+            elif caps.adaptive_thinking:
+                create_kwargs["output_config"] = {"effort": "low"}
+            if temp is not None and caps.supports_temperature:
                 create_kwargs["temperature"] = temp
 
         if anthropic_tools:
             create_kwargs["tools"] = anthropic_tools
 
-        response = await self._client.messages.stream(**create_kwargs).__aenter__()
-
-        llm_stream = LLMStream()
-        llm_stream.set_iterator(self._process_stream(response, llm_stream))
-        return llm_stream
+        return create_kwargs
 
     async def _process_stream(
         self, response: Any, llm_stream: LLMStream
@@ -212,6 +237,8 @@ class AnthropicProvider(BaseProvider):
                             index=current_tool_index,
                             arguments=block.input,
                         )
+                    elif isinstance(block, RedactedThinkingBlock):
+                        yield ThinkPart(think="", signature=_REDACTED_PREFIX + block.data)
                     elif isinstance(block, ThinkingBlock):
                         # Thinking block start - content comes in deltas
                         pass
@@ -269,7 +296,7 @@ class AnthropicProvider(BaseProvider):
     def _convert_messages(self, messages: list[Message]) -> list[MessageParam]:
         result: list[MessageParam] = []
 
-        for msg in messages:
+        for msg in drop_foreign_thinking(messages, self):
             if isinstance(msg, UserMessage):
                 result.append(self._convert_user_message(msg))
             elif isinstance(msg, AssistantMessage):
@@ -339,19 +366,18 @@ class AnthropicProvider(BaseProvider):
 
         for item in msg.content:
             if isinstance(item, ThinkingContent):
-                # Anthropic requires a signature on replayed thinking blocks.
-                # Keep valid signed thinking and drop invalid/partial thinking.
-                if not item.signature:
+                # Anthropic requires a signature on replayed thinking blocks, so drop
+                # partial thinking and, from older sessions, another API's signatures.
+                if not item.signature or _is_foreign_signature(item.signature):
                     continue
 
-                # Redacted/encrypted thinking arrives as empty thinking text with
-                # a signature payload. Replay it via the dedicated
-                # `redacted_thinking` block type so the API accepts the opaque
-                # data, matching pi-mono's behavior.
-                if not item.thinking.strip():
-                    parts.append({"type": "redacted_thinking", "data": item.signature})
+                if item.signature.startswith(_REDACTED_PREFIX):
+                    data = item.signature.removeprefix(_REDACTED_PREFIX)
+                    parts.append({"type": "redacted_thinking", "data": data})
                     continue
 
+                # The text can be empty: the signature alone carries the reasoning,
+                # and the block must be sent back exactly as it was received.
                 thinking_block: dict[str, Any] = {
                     "type": "thinking",
                     "thinking": sanitize_surrogates(item.thinking),
@@ -362,7 +388,12 @@ class AnthropicProvider(BaseProvider):
                 parts.append({"type": "text", "text": sanitize_surrogates(item.text)})
             elif isinstance(item, ToolCall):
                 parts.append(
-                    {"type": "tool_use", "id": item.id, "name": item.name, "input": item.arguments}
+                    {
+                        "type": "tool_use",
+                        "id": portable_tool_call_id(item.id),
+                        "name": item.name,
+                        "input": item.arguments,
+                    }
                 )
 
         return {"role": "assistant", "content": parts}
@@ -387,7 +418,7 @@ class AnthropicProvider(BaseProvider):
 
         tool_result: ToolResultBlockParam = {
             "type": "tool_result",
-            "tool_use_id": msg.tool_call_id,
+            "tool_use_id": portable_tool_call_id(msg.tool_call_id),
             "content": content_parts if content_parts else "",
         }
 
@@ -410,7 +441,7 @@ class AnthropicProvider(BaseProvider):
         match reason:
             case "end_turn":
                 return StopReason.STOP
-            case "max_tokens":
+            case "max_tokens" | "model_context_window_exceeded":
                 return StopReason.LENGTH
             case "tool_use":
                 return StopReason.TOOL_USE

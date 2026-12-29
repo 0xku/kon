@@ -93,6 +93,40 @@ def test_supports_adaptive_thinking_detection():
     assert not supports_adaptive_thinking("claude-3-7-sonnet")
 
 
+@pytest.mark.parametrize(
+    ("model", "adaptive", "can_disable"),
+    [
+        ("claude-opus-5.6", True, False),
+        ("claude-sonnet-5-6", True, False),
+        ("anthropic/claude-sonnet-5.6", True, False),
+        ("claude-haiku-5.5", True, True),
+        ("claude-opus-5", True, True),
+        ("claude-opus-4-7", True, True),
+        ("claude-sonnet-4-20250514", False, True),
+        ("claude-haiku-4.5", False, True),
+    ],
+)
+def test_capabilities_by_version(model: str, adaptive: bool, can_disable: bool):
+    from kon.llm.providers.anthropic_capabilities import lookup_capabilities
+
+    caps = lookup_capabilities(model)
+    assert caps.adaptive_thinking is adaptive
+    assert caps.can_disable_thinking is can_disable
+
+
+def test_request_never_disables_thinking_on_models_that_require_it():
+    provider = AnthropicProvider.__new__(AnthropicProvider)
+    provider.config = ProviderConfig(
+        model="claude-opus-5.6", thinking_level="none", temperature=0.5
+    )
+
+    kwargs = provider._build_create_kwargs([UserMessage(content="hi")], None, None, None, None)
+
+    assert "thinking" not in kwargs
+    assert "temperature" not in kwargs
+    assert kwargs["output_config"] == {"effort": "low"}
+
+
 def test_capabilities_effort_map_per_model():
     from kon.llm.providers.anthropic_capabilities import lookup_capabilities
 
@@ -261,12 +295,15 @@ async def test_stream_disables_thinking_explicitly_on_adaptive_models():
     assert kwargs["thinking"] == {"type": "disabled"}
 
 
-def test_convert_assistant_message_emits_redacted_thinking(anthropic_provider: AnthropicProvider):
+def test_convert_assistant_message_replays_empty_and_redacted_thinking(
+    anthropic_provider: AnthropicProvider,
+):
     messages = [
         UserMessage(content="hi"),
         AssistantMessage(
             content=[
-                ThinkingContent(thinking="", signature="opaque-payload"),
+                ThinkingContent(thinking="", signature="sig"),
+                ThinkingContent(thinking="", signature="redacted_thinking:opaque-payload"),
                 TextContent(text="ok"),
             ]
         ),
@@ -275,7 +312,10 @@ def test_convert_assistant_message_emits_redacted_thinking(anthropic_provider: A
     converted = anthropic_provider._convert_messages(messages)
     assistant_content = converted[1]["content"]
     assert isinstance(assistant_content, list)
-    assert assistant_content[0] == {"type": "redacted_thinking", "data": "opaque-payload"}
+    assert assistant_content[:2] == [
+        {"type": "thinking", "thinking": "", "signature": "sig"},
+        {"type": "redacted_thinking", "data": "opaque-payload"},
+    ]
 
 
 def test_anthropic_provider_uses_placeholder_for_local_auto_auth_mode():

@@ -8,6 +8,7 @@ substring matching across provider code. Inspired by pi-mono's
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 # Default thinking budgets (tokens) for non-adaptive models.
@@ -39,7 +40,7 @@ class AnthropicCapabilities:
     adaptive_thinking: bool = False
 
     # For adaptive models, how each Kon thinking level maps to the model's
-    # effort vocabulary. Opus 4.6 uses "max", Opus 4.7 uses "xhigh".
+    # effort vocabulary. Claude 4.6 has no "xhigh"; 4.7 and later do.
     effort_map: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_EFFORT_MAP))
 
     # For non-adaptive thinking models, custom per-level token budgets.
@@ -51,41 +52,43 @@ class AnthropicCapabilities:
     # to use thinking between tool calls. Adaptive models include it natively.
     supports_interleaved_thinking_beta: bool = False
 
+    # Most Claude 5.x models always think and reject `thinking: disabled`.
+    can_disable_thinking: bool = True
 
-# Specific capability profiles keyed by canonical Anthropic model id substrings.
-# Matching is performed by `lookup_capabilities()` below — first match wins,
-# so list more specific entries first.
-_OPUS_4_7 = AnthropicCapabilities(
+    # Claude 4.7 and later reject non-default sampling parameters.
+    supports_temperature: bool = True
+
+
+_CLAUDE_4_6 = AnthropicCapabilities(
     adaptive_thinking=True,
     effort_map={
         "minimal": "low",
         "low": "low",
         "medium": "medium",
         "high": "high",
-        "xhigh": "xhigh",  # Opus 4.7 uses "xhigh"
+        "xhigh": "max",  # Claude 4.6 goes straight from "high" to "max"
+        "max": "max",
     },
 )
 
-_OPUS_4_6 = AnthropicCapabilities(
-    adaptive_thinking=True,
-    effort_map={
-        "minimal": "low",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "max",  # Opus 4.6 uses "max"
-    },
-)
+_ADAPTIVE_EFFORT_MAP: dict[str, str] = {
+    "minimal": "low",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+}
 
-_SONNET_4_6 = AnthropicCapabilities(
+# Claude 4.7 and later
+_ADAPTIVE = AnthropicCapabilities(
+    adaptive_thinking=True, effort_map=_ADAPTIVE_EFFORT_MAP, supports_temperature=False
+)
+_ALWAYS_THINKING = AnthropicCapabilities(
     adaptive_thinking=True,
-    effort_map={
-        "minimal": "low",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "max",
-    },
+    effort_map=_ADAPTIVE_EFFORT_MAP,
+    supports_temperature=False,
+    can_disable_thinking=False,
 )
 
 _LEGACY_THINKING = AnthropicCapabilities(
@@ -93,27 +96,32 @@ _LEGACY_THINKING = AnthropicCapabilities(
 )
 
 
-# Order matters: more specific patterns first. Patterns are matched against
-# the lowercased model id with both "-" and "." variants normalized to "-".
-_MODEL_PATTERNS: list[tuple[str, AnthropicCapabilities]] = [
-    ("opus-4-7", _OPUS_4_7),
-    ("opus-4-6", _OPUS_4_6),
-    ("sonnet-4-6", _SONNET_4_6),
-]
+# Minor versions are at most two digits, which keeps date suffixes
+# (claude-sonnet-4-20250514) from being read as one.
+_MODEL_VERSION = re.compile(r"(opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)")
+
+# Claude 5.x models that still accept `thinking: disabled`.
+_CAN_DISABLE_THINKING = {("opus", 5, 0), ("sonnet", 5, 0), ("haiku", 5, 5)}
 
 
 def lookup_capabilities(model_id: str) -> AnthropicCapabilities:
     """Look up the capability profile for an Anthropic model.
 
-    Falls back to the legacy thinking profile (budget-based with interleaved
-    beta) for unknown models — this matches behavior for Claude 3.x / 4.x
-    non-adaptive thinking models.
+    Newer versions than we know about get the profile of the latest models.
+    Anything without a recognizable version falls back to the legacy
+    (budget-based) thinking profile.
     """
-    normalized = model_id.lower().replace(".", "-")
-    for pattern, caps in _MODEL_PATTERNS:
-        if pattern in normalized:
-            return caps
-    return _LEGACY_THINKING
+    match = _MODEL_VERSION.search(model_id.lower().replace(".", "-"))
+    if match is None:
+        return _LEGACY_THINKING
+    family, major, minor = match[1], int(match[2]), int(match[3] or 0)
+    if (major, minor) < (4, 6):
+        return _LEGACY_THINKING
+    if (major, minor) == (4, 6):
+        return _CLAUDE_4_6
+    if major == 4 or (family, major, minor) in _CAN_DISABLE_THINKING:
+        return _ADAPTIVE
+    return _ALWAYS_THINKING
 
 
 def supports_adaptive_thinking(model_id: str) -> bool:
