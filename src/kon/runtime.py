@@ -26,10 +26,15 @@ from .tools import BaseTool
 
 
 def default_base_url_for_api(api_type: ApiType, provider: str | None = None) -> str | None:
-    if provider == "openrouter":
-        return os.environ.get("KON_BASE_URL", "https://openrouter.ai/api/v1")
     if api_type == ApiType.OPENAI_COMPLETIONS:
-        return os.environ.get("KON_BASE_URL", "https://api.z.ai/api/coding/paas/v4")
+        defaults = {
+            "openai": "https://api.openai.com/v1",
+            "deepseek": "https://api.deepseek.com",
+            "zhipu": "https://api.z.ai/api/coding/paas/v4",
+            "openrouter": "https://openrouter.ai/api/v1",
+        }
+        default_url = defaults.get(provider or "", defaults["zhipu"])
+        return os.environ.get("KON_BASE_URL", default_url)
     return None
 
 
