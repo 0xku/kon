@@ -7,7 +7,7 @@ CompactionEntry. The session.messages property filters to only show messages
 after the compaction point.
 
 Overflow formula:
-    total_tokens >= context_window - min(buffer_tokens, max_output_tokens)
+    total_tokens >= context_window - min(buffer_tokens, max_output_tokens, context_window // 4)
 """
 
 from ..core.types import Message, TextPart, Usage, UserMessage
@@ -74,6 +74,18 @@ def summary_max_tokens(
     return min(provider_max_tokens, budget) if provider_max_tokens else budget
 
 
+def fit_output_tokens(context_window: int, max_output_tokens: int, buffer_tokens: int) -> int:
+    """Cap the output budget on windows too small for the usual compaction reserve.
+
+    Without this, a small window (e.g. a 16k local model) is entirely reserved
+    for output, leaving no room for input. Larger windows are unaffected.
+    """
+    small_window_reserve = context_window // 4
+    if small_window_reserve < min(buffer_tokens, max_output_tokens):
+        return small_window_reserve
+    return max_output_tokens
+
+
 def is_overflow(
     usage: Usage, context_window: int, max_output_tokens: int, buffer_tokens: int
 ) -> bool:
@@ -83,7 +95,7 @@ def is_overflow(
         + usage.cache_read_tokens
         + usage.cache_write_tokens
     )
-    reserved = min(buffer_tokens, max_output_tokens)
+    reserved = min(buffer_tokens, max_output_tokens, context_window // 4)
     usable = context_window - reserved
     return count >= usable
 

@@ -4,6 +4,7 @@ from kon import config as kon_config
 from kon.llm import resolve_provider_api_type
 from kon.llm.models import ApiType
 from kon.runtime import ConversationRuntime, default_base_url_for_api
+from kon.session import Session
 
 
 def test_resolve_provider_api_type_known_provider():
@@ -173,3 +174,66 @@ def test_completions_without_provider_defaults_to_zhipu(monkeypatch):
     monkeypatch.delenv("KON_BASE_URL", raising=False)
     url = default_base_url_for_api(ApiType.OPENAI_COMPLETIONS)
     assert url == "https://api.z.ai/api/coding/paas/v4"
+
+
+def _endpoint(rt: ConversationRuntime) -> tuple[str | None, str | None, str]:
+    assert rt.provider is not None
+    client = rt.provider._client  # type: ignore[attr-defined]
+    return rt.provider.config.provider, client.api_key, str(client.base_url).rstrip("/")
+
+
+@pytest.fixture
+def isolated_sessions(tmp_path, monkeypatch):
+    monkeypatch.setattr("kon.session.Session.get_sessions_dir", lambda cwd: tmp_path)
+    monkeypatch.delenv("KON_BASE_URL", raising=False)
+    for name in ("OPENAI", "DEEPSEEK", "ZAI", "OPENROUTER"):
+        monkeypatch.setenv(f"{name}_API_KEY", f"{name.lower()}-key")
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "expected"),
+    [
+        ("openai", "deepseek-flash", ("openai", "openai-key", "https://api.openai.com/v1")),
+        (
+            "openrouter",
+            "deepseek-flash",
+            ("openrouter", "openrouter-key", "https://openrouter.ai/api/v1"),
+        ),
+        ("deepseek", "unlisted", ("deepseek", "deepseek-key", "https://api.deepseek.com")),
+    ],
+)
+def test_provider_survives_new_and_resumed_sessions(
+    monkeypatch, isolated_sessions, provider, model, expected
+):
+    rt = _runtime(monkeypatch, default_provider=provider, default_base_url="")
+    rt.model = model
+    rt.initialize()
+    assert _endpoint(rt) == expected
+    assert rt.session is not None and rt.session.model is not None
+    assert rt.session.model[0] == provider
+
+    session = rt.new_session()
+    assert session.model is not None and session.model[0] == provider
+    session.ensure_persisted()
+
+    resumed = _runtime(monkeypatch, default_provider="zhipu", default_base_url="")
+    resumed.initialize(resume_session=session.id)
+    assert _endpoint(resumed) == expected
+
+
+def test_load_session_rebuilds_client_for_different_provider(monkeypatch, isolated_sessions):
+    saved = Session.create(
+        "/test/project", provider="openai", model_id="deepseek-flash", thinking_level="high"
+    )
+    saved.append_model_change("openai", "deepseek-flash", "https://api.openai.com/v1")
+    saved.ensure_persisted()
+    assert saved.session_file is not None
+
+    rt = _runtime(monkeypatch, default_provider="deepseek", default_base_url="")
+    rt.initialize()
+    rt.load_session(saved.session_file)
+
+    assert _endpoint(rt) == ("openai", "openai-key", "https://api.openai.com/v1")
+    first = rt.provider
+    rt.load_session(saved.session_file)
+    assert rt.provider is first

@@ -94,7 +94,8 @@ options:
   --context-window CONTEXT_WINDOW
                         Context window size in tokens for this run, overriding
                         the model's catalog value and
-                        agent.default_context_window
+                        agent.default_context_window; also applies after
+                        switching models
   --prompt, -p [PROMPT]
                         Run a single prompt non-interactively, then exit (omit
                         the value or pipe stdin to read the prompt from stdin)

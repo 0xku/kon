@@ -175,6 +175,7 @@ class Agent:
         turn = 0
         stop_reason = StopReason.STOP
         was_interrupted = False
+        did_compact = False
 
         system_prompt = self._system_prompt
 
@@ -229,6 +230,11 @@ class Agent:
                 if cooldown > 0 and await sleep_or_cancel(cooldown, cancel_event):
                     stop_reason = StopReason.INTERRUPTED
                     yield InterruptedEvent(message="Interrupted by user")
+                    break
+
+                # The model finished right after a compaction. If it still overflows,
+                # compacting again can't free space and would loop until max_turns.
+                if did_compact and stop_reason != StopReason.TOOL_USE:
                     break
 
                 # Check for context overflow after each turn.

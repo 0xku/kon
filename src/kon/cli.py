@@ -17,7 +17,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Context window size in tokens for this run, overriding the model's "
-            "catalog value and agent.default_context_window"
+            "catalog value and agent.default_context_window; also applies after "
+            "switching models"
         ),
     )
     parser.add_argument(

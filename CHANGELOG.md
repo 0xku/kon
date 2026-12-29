@@ -4,7 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-- No changes yet.
+### Added
+
+- Added `--context-window` to override the model's context window for a run - @sukhbinder.
+
+### Fixed
+
+- Fixed unlisted OpenAI and DeepSeek models being routed to ZhiPu by using each provider's default base URL - @mvanhorn.
+- Fixed new and resumed sessions switching provider and API key when a model ID also exists in another provider's catalog.
+- Fixed `/resume` reusing the current provider's client for a session saved with a different provider or base URL.
+- Fixed endless compaction with small context windows.
 
 ## 0.4.3 - 2026-09-21
 
