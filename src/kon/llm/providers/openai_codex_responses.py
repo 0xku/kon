@@ -515,7 +515,13 @@ class OpenAICodexResponsesProvider(BaseProvider):
 
             elif event_type == "response.output_item.done":
                 item = event.get("item")
-                if not isinstance(item, dict) or item.get("type") != "function_call":
+                if not isinstance(item, dict):
+                    continue
+                if item.get("type") == "reasoning":
+                    yield ThinkPart(think="", signature=json.dumps(item))
+                elif item.get("type") == "message" and isinstance(item.get("phase"), str):
+                    yield TextPart(text="", phase=item["phase"])
+                if item.get("type") != "function_call":
                     continue
                 final_args = item.get("arguments")
                 if not isinstance(final_args, str):
@@ -702,7 +708,12 @@ class OpenAICodexResponsesProvider(BaseProvider):
         return entry, False, release_new
 
     def _response_item_for_cache(self, item: dict[str, Any]) -> dict[str, Any] | None:
+        # Must match how _build_input replays the same item, or the cached
+        # connection can't be continued and the full input is sent again.
         item_type = item.get("type")
+        if item_type == "reasoning":
+            return item
+
         if item_type == "message":
             content: list[dict[str, Any]] = []
             raw_content = item.get("content")
@@ -722,12 +733,15 @@ class OpenAICodexResponsesProvider(BaseProvider):
                             content.append({"type": "refusal", "refusal": refusal})
             if not content:
                 return None
-            return {
+            message = {
                 "type": "message",
                 "role": "assistant",
                 "content": content,
                 "status": "completed",
             }
+            if isinstance(item.get("phase"), str):
+                message["phase"] = item["phase"]
+            return message
 
         if item_type == "function_call":
             call_id = item.get("call_id")

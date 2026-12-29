@@ -1,3 +1,8 @@
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
 from kon.core.types import (
     AssistantMessage,
     Message,
@@ -8,7 +13,7 @@ from kon.core.types import (
     ToolResultMessage,
     UserMessage,
 )
-from kon.llm.base import ProviderConfig, closest_thinking_level
+from kon.llm.base import LLMStream, ProviderConfig, closest_thinking_level
 from kon.llm.providers.anthropic import AnthropicProvider
 from kon.llm.providers.openai_codex_responses import OpenAICodexResponsesProvider
 from kon.llm.providers.openai_completions import OpenAICompletionsProvider
@@ -131,3 +136,41 @@ def test_turn_keeps_each_signed_thinking_block_separate():
         ThinkingContent(thinking="first", signature="sig-1"),
         ThinkingContent(thinking="", signature="sig-2"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_codex_turn_is_replayed_exactly_as_received():
+    reasoning = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "x"}
+
+    def message(text: str, phase: str) -> dict[str, Any]:
+        content = [{"type": "output_text", "text": text, "annotations": []}]
+        return {
+            "type": "message",
+            "role": "assistant",
+            "content": content,
+            "status": "completed",
+            "phase": phase,
+        }
+
+    items = [reasoning, message("Checking.", "commentary"), message("Done.", "final_answer")]
+
+    async def events() -> AsyncIterator[dict[str, Any]]:
+        for item in items:
+            if item["type"] == "message":
+                text = item["content"][0]["text"]
+                yield {"type": "response.output_text.delta", "delta": text}
+            yield {"type": "response.output_item.done", "item": item}
+
+    provider = _codex("gpt-6.2-sol")
+    runner = _TurnRunner(provider, [], [], None, 0, None, None)
+    async for part in provider._process_codex_events(events(), LLMStream()):
+        runner._handle_chunk(part)
+    reply = AssistantMessage(content=runner._content, provider="openai-codex", model="gpt-6.2-sol")
+
+    assert provider._build_input([reply], None) == items
+    assert [provider._response_item_for_cache(item) for item in items] == items
+
+    # Another model gets the text only.
+    other = _codex("gpt-6-luna")._build_input([reply], None)
+    assert [item["type"] for item in other] == ["message", "message"]
+    assert all("phase" not in item for item in other)

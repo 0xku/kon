@@ -171,6 +171,10 @@ class OpenAIResponsesProvider(BaseProvider):
                         yield ThinkPart(
                             think="", signature=json.dumps(item.model_dump(exclude_none=True))
                         )
+                    elif item.type == "message":
+                        phase = getattr(item, "phase", None)
+                        if isinstance(phase, str):
+                            yield TextPart(text="", phase=phase)
                     elif item.type == "function_call":
                         item_id = item.id or ""
                         call_id = f"{item.call_id}|{item_id}"
@@ -369,14 +373,15 @@ class OpenAIResponsesProvider(BaseProvider):
                                 result.append(reasoning_item)
                     elif isinstance(block, TextContent):
                         content = [{"type": "output_text", "text": block.text, "annotations": []}]
-                        result.append(
-                            {
-                                "type": "message",
-                                "role": "assistant",
-                                "content": content,
-                                "status": "completed",
-                            }
-                        )
+                        message = {
+                            "type": "message",
+                            "role": "assistant",
+                            "content": content,
+                            "status": "completed",
+                        }
+                        if block.phase and not is_from_other_model(msg, self):
+                            message["phase"] = block.phase
+                        result.append(message)
                     elif isinstance(block, ToolCall):
                         if "|" in block.id:
                             call_id, item_id = block.id.split("|")

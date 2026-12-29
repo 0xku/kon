@@ -39,9 +39,10 @@ class Usage(BaseModel):
 class TextPart(BaseModel):
     type: Literal["text"] = "text"
     text: str
+    phase: str | None = None  # Set on an empty part that closes a message
 
     def merge(self, other: TextPart) -> TextPart:
-        return TextPart(text=self.text + other.text)
+        return TextPart(text=self.text + other.text, phase=self.phase or other.phase)
 
 
 class ThinkPart(BaseModel):
@@ -91,6 +92,8 @@ StreamPart = TextPart | ThinkPart | ToolCallStart | ToolCallDelta | StreamDone |
 class TextContent(BaseModel):
     type: Literal["text"] = "text"
     text: str
+    # OpenAI's label for progress updates ("commentary") and "final_answer"
+    phase: str | None = None
 
 
 class ThinkingContent(BaseModel):
