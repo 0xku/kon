@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import config as kon_config
 from .context import Context
-from .core.compaction import generate_summary, summary_max_tokens
+from .core.compaction import fit_output_tokens, generate_summary, summary_max_tokens
 from .core.handoff import generate_handoff_prompt
 from .core.types import AssistantMessage, TextContent, UserMessage
 from .llm import (
@@ -481,6 +481,11 @@ class ConversationRuntime:
         model_context_window = model_info.context_window if model_info else None
         self.agent.config.context_window = (
             self.context_window if self.context_window is not None else model_context_window
+        )
+        self.provider.config.max_tokens = fit_output_tokens(
+            self.agent.config.context_window or kon_config.agent.default_context_window,
+            get_max_tokens(self.model),
+            kon_config.compaction.buffer_tokens,
         )
         self.agent.config.max_output_tokens = model_info.max_tokens if model_info else None
         return self.agent
