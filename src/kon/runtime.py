@@ -10,6 +10,7 @@ from .core.compaction import generate_summary, summary_max_tokens
 from .core.handoff import generate_handoff_prompt
 from .core.types import AssistantMessage, TextContent, UserMessage
 from .llm import (
+    PROVIDER_API_BY_NAME,
     ApiType,
     BaseProvider,
     Model,
@@ -36,6 +37,16 @@ def default_base_url_for_api(api_type: ApiType, provider: str | None = None) -> 
         default_url = defaults.get(provider or "", defaults["zhipu"])
         return os.environ.get("KON_BASE_URL", default_url)
     return None
+
+
+def _catalog_model(model: str, provider: str | None) -> Model | None:
+    # An explicit provider is authoritative. A model ID may collide with a
+    # catalog entry owned by another provider (for example, routing
+    # `deepseek-flash` through OpenRouter).
+    model_info = get_model(model, provider)
+    if provider is not None and model_info is not None and model_info.provider != provider:
+        return None
+    return model_info
 
 
 def create_provider(api_type: ApiType, config: ProviderConfig) -> BaseProvider:
@@ -129,12 +140,7 @@ class ConversationRuntime:
     def _model_api_and_base_url(
         self, model: str, provider: str | None
     ) -> tuple[ApiType, str | None]:
-        model_info = get_model(model, provider)
-        # An explicit provider is authoritative. A model ID may collide with a
-        # catalog entry owned by another provider (for example, routing
-        # `deepseek-flash` through OpenRouter).
-        if provider is not None and model_info is not None and model_info.provider != provider:
-            model_info = None
+        model_info = _catalog_model(model, provider)
 
         # `default_base_url` is an override for the configured default provider
         # only. When a different provider is in effect (e.g. a catalog model
@@ -234,11 +240,11 @@ class ConversationRuntime:
                 provider.set_thinking_level(thinking_level)
 
         if not continue_recent and not resume_session:
-            selected_model = get_model(model, model_provider)
+            selected_model = _catalog_model(model, model_provider)
             model_provider = (
                 selected_model.provider
                 if selected_model
-                else (provider.name if provider else model_provider)
+                else (model_provider or (provider.name if provider else None))
             )
             session = Session.create(
                 self.cwd,
@@ -268,19 +274,31 @@ class ConversationRuntime:
     def _current_provider_api_type(self) -> ApiType | None:
         if self.provider is None:
             return None
-        if (model_info := get_model(self.model, self.model_provider)) is not None:
+        if (model_info := _catalog_model(self.model, self.model_provider)) is not None:
             return model_info.api
         try:
             return resolve_provider_api_type(self.model_provider)
         except ValueError:
             return ApiType.OPENAI_COMPLETIONS
 
+    def _endpoint_changed(
+        self, current: BaseProvider, target_provider: str | None, target_base_url: str | None
+    ) -> bool:
+        # Clients bind their API key and URL at construction, so updating the
+        # config of an existing provider does not redirect its requests.
+        current_provider = current.config.provider or self.model_provider
+        if current_provider not in PROVIDER_API_BY_NAME:
+            return False
+        return current_provider != target_provider or (current.config.base_url or "").rstrip(
+            "/"
+        ) != (target_base_url or "").rstrip("/")
+
     def create_session(self) -> Session:
-        selected_model = get_model(self.model, self.model_provider)
+        selected_model = _catalog_model(self.model, self.model_provider)
         model_provider = (
             selected_model.provider
             if selected_model
-            else (self.provider.name if self.provider else self.model_provider or "openai")
+            else (self.model_provider or (self.provider.name if self.provider else "openai"))
         )
         model_base_url = self.provider.config.base_url if self.provider else None
         if model_base_url is None and selected_model:
@@ -370,13 +388,19 @@ class ConversationRuntime:
         model_info = session.model
         if model_info:
             model_provider, model, session_base_url = model_info
-            restored_model = get_model(model, model_provider)
-
-            if restored_model:
-                _, resolved_base_url = self._model_api_and_base_url(model, model_provider)
+            if provider is not None and model_provider not in PROVIDER_API_BY_NAME:
+                # Nothing to resolve for an unrecognized provider; keep the current one.
+                restored_base_url = (
+                    self.explicit_base_url or session_base_url or provider.config.base_url
+                )
+            else:
+                api_type, resolved_base_url = self._model_api_and_base_url(model, model_provider)
                 restored_base_url = self.explicit_base_url or session_base_url or resolved_base_url
-                current_api_type = self._current_provider_api_type()
-                if provider is None or restored_model.api != current_api_type:
+                if (
+                    provider is None
+                    or api_type != self._current_provider_api_type()
+                    or self._endpoint_changed(provider, model_provider, restored_base_url)
+                ):
                     provider_config = self._provider_config(
                         model=model,
                         provider=model_provider,
@@ -384,22 +408,7 @@ class ConversationRuntime:
                         thinking_level=thinking_level,
                         session_id=session.id,
                     )
-                    provider = create_provider(restored_model.api, provider_config)
-            elif provider is None:
-                api_type, resolved_base_url = self._model_api_and_base_url(model, model_provider)
-                restored_base_url = self.explicit_base_url or session_base_url or resolved_base_url
-                provider_config = self._provider_config(
-                    model=model,
-                    provider=model_provider,
-                    base_url=restored_base_url,
-                    thinking_level=thinking_level,
-                    session_id=session.id,
-                )
-                provider = create_provider(api_type, provider_config)
-            else:
-                restored_base_url = (
-                    self.explicit_base_url or session_base_url or provider.config.base_url
-                )
+                    provider = create_provider(api_type, provider_config)
         else:
             restored_base_url = None
 
