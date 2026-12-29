@@ -30,6 +30,7 @@ All notable changes to this project will be documented in this file.
 - Fixed switching models mid-session replaying another model's reasoning and incompatible tool call IDs.
 - Fixed signed Claude thinking blocks without visible text being replayed incorrectly.
 - Fixed ZhiPu ignoring the output token limit.
+- Fixed Codex discarding encrypted reasoning, and OpenAI models losing the commentary/final-answer label on replayed messages.
 - Fixed disabled tools still being executed when the model called them by name - @borko1945.
 
 ## 0.4.3 - 2026-09-21
