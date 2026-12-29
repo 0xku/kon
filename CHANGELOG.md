@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Added `--context-window` to override the model's context window for a run - @sukhbinder.
+- Added `[tools] enabled` to choose which built-in tools are exposed to the agent, e.g. a bash-only setup - @borko1945.
 
 ### Fixed
 
@@ -14,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - Fixed new and resumed sessions switching provider and API key when a model ID also exists in another provider's catalog.
 - Fixed `/resume` reusing the current provider's client for a session saved with a different provider or base URL.
 - Fixed endless compaction with small context windows.
+- Fixed disabled tools still being executed when the model called them by name - @borko1945.
 
 ## 0.4.3 - 2026-09-21
 
